@@ -335,11 +335,13 @@ async function testEd25519Acl() {
             deny: [],
           },
           {
-            // 用于验证限速：每分钟仅 2 次
+            // 用于验证限速：每分钟仅 2 次。
+            // A-P0-2：两个能力配**相同**限速值 2 —— 旧实现把限速值当桶名
+            // （key=`limited|2`）会共桶互挤；修正后各能力独占一桶。
             client_id: 'limited',
             pubkey: kp.publicKey,
-            allow: ['system.info'],
-            max_calls_per_min: 2,
+            allow: ['system.info', 'system.audit.list'],
+            rate_limits: { 'system.info': 2, 'system.audit.list': 2 },
           },
         ],
       },
@@ -407,7 +409,7 @@ async function testEd25519Acl() {
     assert.ok(withPreview, '开启 log_args 后应有参数预览');
     c.close();
 
-    // 4. 限速：limited 配额 2/分钟，第 3 次应被拒
+    // 4. 限速：limited 每个能力 2/分钟，第 3 次应被拒
     const lim = mk('limited', kp.privateKey);
     await lim.connect();
     const r1 = await lim.invoke('system.info');
@@ -416,6 +418,19 @@ async function testEd25519Acl() {
     assert.equal(r2.status, 'ok');
     await assert.rejects(
       () => lim.invoke('system.info'),
+      (e) => {
+        assert.equal(e.code, -32407, `期望 -32407（限速），实际 ${e.code}`);
+        return true;
+      },
+    );
+    // A-P0-2 关键断言：system.info 已打满 2/分钟，但同限速值的 system.audit.list
+    // 必须仍有完整配额（旧实现共桶 → 此处第 1 次即被 -32407 误伤）。
+    const a1 = await lim.invoke('system.audit.list', { limit: 5 });
+    assert.equal(a1.status, 'ok', '同限速值的另一能力不得被挤占（A-P0-2）');
+    const a2 = await lim.invoke('system.audit.list', { limit: 5 });
+    assert.equal(a2.status, 'ok');
+    await assert.rejects(
+      () => lim.invoke('system.audit.list', { limit: 5 }),
       (e) => {
         assert.equal(e.code, -32407, `期望 -32407（限速），实际 ${e.code}`);
         return true;
