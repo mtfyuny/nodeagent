@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { agentDir } from './config.js';
 import { buildInfo } from './capabilities/system.js';
 
@@ -34,8 +34,22 @@ import { buildInfo } from './capabilities/system.js';
 export interface LkgRecord {
   /** 入口脚本（agent.mjs）的 sha256 前 12 位 —— 与 system.info 的 build.hash 同口径 */
   hash: string;
+  /**
+   * v2.1.0 新增（只增字段）：入口脚本的 sha256 **全量 64 位**。
+   *
+   * 为什么加：回滚时控制端要用「枚举备份 + 指纹匹配」定位内容，12 位前缀存在
+   * 理论碰撞风险（1/16¹²，可接受但非零）；全量比对消除该风险。
+   * 老记录（无此字段）回落 12 位前缀比对，见 `lkgHashMatches`。
+   */
+  hash_full?: string;
   bytes: number;
   script_path: string;
+  /**
+   * v2.1.0 新增（只增字段）：回滚内容候选的文件名模式（`<basename>.bak*`）。
+   * 覆盖推送式 deploy 的固定名 `.bak` 与拉取式 selfupdate 的时间戳名 `.bak-<ts>`
+   * 两套命名，供控制端枚举候选（`fs.list` + 过滤）。
+   */
+  backup_glob?: string;
   /** 记录时刻（Unix ms） */
   recorded_at: number;
   /** 当时的 node 版本，便于判断「是不是 Node 运行时升级导致的」 */
@@ -52,19 +66,34 @@ export function lkgFilePath(): string {
  * 与 `capabilities/system.ts` 的 buildInfo() 同口径（都是脚本内容的 sha256 前 12 位），
  * 故可与 `nodeagent info` 里的 `build.hash` 直接比对。
  */
-function currentScriptHash(): { hash: string; bytes: number; path: string } | null {
+function currentScriptHash(): { hash: string; hash_full: string; bytes: number; path: string } | null {
   const p = process.argv[1] ?? '';
   if (!p) return null;
   try {
     const buf = readFileSync(p);
+    const full = createHash('sha256').update(buf).digest('hex');
     return {
-      hash: createHash('sha256').update(buf).digest('hex').slice(0, 12),
+      hash: full.slice(0, 12),
+      hash_full: full,
       bytes: buf.length,
       path: p,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * LKG 指纹比对（v2.1.0）：有 `hash_full` 按**全量**比对，老记录回落 12 位前缀。
+ *
+ * 纯函数、不猜：两边都拿不出可比的值时返回 false。
+ * 供 rollback 的「备份指纹匹配」与任何需要判断「这份内容是不是 LKG」的场景共用，
+ * 避免各写一份比对规则（两份规则必然漂移）。
+ */
+export function lkgHashMatches(rec: LkgRecord | null, candidateFullHash: string | undefined | null): boolean {
+  if (!rec || !candidateFullHash) return false;
+  if (rec.hash_full) return rec.hash_full === candidateFullHash;
+  return rec.hash === candidateFullHash.slice(0, 12);
 }
 
 /**
@@ -78,8 +107,10 @@ export function recordLKG(): LkgRecord | null {
   if (!cur) return null;
   const rec: LkgRecord = {
     hash: cur.hash,
+    hash_full: cur.hash_full,
     bytes: cur.bytes,
     script_path: cur.path,
+    backup_glob: `${basename(cur.path)}.bak*`,
     recorded_at: Date.now(),
     node_version: process.version,
     platform: process.platform,
@@ -93,7 +124,12 @@ export function recordLKG(): LkgRecord | null {
   }
 }
 
-/** 读取 LKG 记录；不存在或损坏返回 null（不作任何猜测）。 */
+/**
+ * 读取 LKG 记录；不存在或损坏返回 null（不作任何猜测）。
+ *
+ * 向后兼容：v2.1.0 之前写的记录没有 `hash_full` / `backup_glob` —— 原样读回，
+ * 由消费方按 `lkgHashMatches` 的 12 位前缀回落处理，不在这里猜测补齐。
+ */
 export function readLKG(): LkgRecord | null {
   try {
     const raw = readFileSync(lkgFilePath(), 'utf8');

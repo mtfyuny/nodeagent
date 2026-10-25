@@ -318,7 +318,42 @@ export const SYSTEM_CAPABILITIES: CapabilityDescriptor[] = [
       },
       additionalProperties: false,
     },
-    returns_schema: { type: 'object' },
+    returns_schema: {
+      type: 'object',
+      description: '按 action 返回（四种 action 的顶层属性并集；未出现的属性即本次不返回）',
+      properties: {
+        // status：策略状态
+        platform: { type: 'string' },
+        supported: { type: 'boolean' },
+        auditpol: { type: 'string', description: 'auditpol /get 的原始输出（trim 后）' },
+        legacy_policy_disabled: { type: 'boolean', description: 'SCENoApplyLegacyAuditPolicy 是否已置 1' },
+        cmdline_logging: { type: 'boolean', description: 'ProcessCreationIncludeCmdLine_Enabled 是否已置 1' },
+        sysmon_installed: { type: 'boolean', description: '是否检测到 Sysmon（装了则并用，没装不尝试下载）' },
+        file: { type: 'string', description: 'L2 归一化副本路径（audit-l2.log）' },
+        file_exists: { type: 'boolean' },
+        note: { type: 'string' },
+        // enable：启用结果
+        enabled: { type: 'boolean' },
+        policies: { type: 'array', items: { type: 'string' }, description: '已开启的子类（人类可读）' },
+        hint: { type: 'string' },
+        // collect：采集结果
+        collected: { type: 'integer', description: '本次采集到的条目数' },
+        written: { type: 'integer', description: '实际追加落盘的条目数' },
+        since: { type: 'integer', description: '本次采集的起始时间（Unix ms）' },
+        limit: { type: 'integer', description: '本次采集的条数上限' },
+        // verify：链校验结果
+        ok: { type: 'boolean' },
+        checked: { type: 'integer' },
+        broken_at: {
+          type: 'object',
+          description: '首个异常位置（ok=false 时存在）',
+          properties: {
+            line: { type: 'integer' },
+            reason: { type: 'string' },
+          },
+        },
+      },
+    },
   },
   {
     name: CapabilityNames.Metrics,
@@ -431,6 +466,11 @@ export const SYSTEM_CAPABILITIES: CapabilityDescriptor[] = [
         incoming_hash: { type: 'string' },
         backup_path: { type: 'string', description: '回滚点：覆盖回入口路径即可' },
         restarted: { type: 'boolean' },
+        // v2.1.0 新增（只增字段）：出网诊断 —— 境内/代理环境排查「为什么拉不到」的关键信息
+        via: { type: 'string', description: '出网路径（直连 / 经代理 <url>）' },
+        proxy: { type: 'string', description: '实际使用的代理地址（直连为 null）' },
+        proxy_source: { type: 'string', description: '代理来源（NA_PROXY / 环境变量名 / system）' },
+        outbound_notes: { type: 'array', items: { type: 'string' }, description: '出网决策备注（PAC/socks 不可用等）' },
       },
     },
   },
