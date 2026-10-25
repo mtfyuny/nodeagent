@@ -787,6 +787,46 @@ LKG 恢复入口文件。判据与边界见 `docs/DELIVERY-PIPELINE.md` §6。
 只依赖 Node ≥22 内置模块 + 同目录 `lib/startup-guard-core.mjs`（纯函数）。
 分发时两个文件必须保持相对位置一起拷贝（pack.mjs / install-linux.sh 已保证）。
 
+### 与 `nodeagent rollback` 的分工（v2.1.0 回滚双通道）
+
+| 通道 | 触发者 | 覆盖场景 | 边界 |
+|---|---|---|---|
+| 手动 rollback | 控制端 RPC（`nodeagent rollback`） | 新版本**能启动**但需回退 | 需被控端可达（有监听可连） |
+| 看门狗自动恢复 | supervisor 链上守卫 | 新版本**完全起不来**（启动连续失败 N 次） | 只恢复到 LKG；无 LKG/无匹配放行不动盘 |
+
+**为什么运行期仍不做自动回滚**（v2.1.0 刻意收窄，引述 `docs/DELIVERY-PIPELINE.md` §6）：
+① 无法归因 —— 远程设备上「更新后健康检查失败」分不清是更新本身坏了还是
+网络抖动 / 端口被占 / 依赖服务没起；② 回滚循环 —— 自动回滚可能触发
+「回滚→启动→又判定失败→再回滚」，无人值守设备上比停在坏版本更难恢复；
+③ 失控 —— 被控端一旦在运行期自作主张改自己的程序，控制端失去对
+「当前跑的是什么」的掌控。故运行期的决策权留给控制端（rollback），
+启动期则由看门狗兜底（目标只有一个：LKG）。
+
+### 7.5 selfupdate 代理出网（v2.1.0，P0-1）
+
+真机症状：被控端自更新下载 `fetch failed`。根因不是网络差 —— Node 的 `fetch`
+（undici）**不读** `HTTPS_PROXY` 等环境变量，而境内访问 GitHub 必经代理。
+`apps/agent/src/net/proxy.ts`（sidecar 已验证方案的 TS 移植，只依赖 node 内置模块）
+接管 `system.agent.update` 的下载：
+
+- **代理来源优先级**：`NA_PROXY` → 目标协议环境变量（`http_proxy` / `https_proxy` /
+  `HTTPS_PROXY` ...，大小写都认）→ 系统代理（Windows `reg query WinINET` /
+  macOS `scutil --proxy`）。
+- **PAC 与 socks5 明确报 note、不静默降级**：PAC 需 JS 运行时解析、
+  socks5 无内置客户端 —— 报出来让人知道「为什么没走代理」，而不是
+  悄悄直连后给一个莫名的超时。
+- **回环目标恒直连**（有意的设计偏离）：代理另一侧的 localhost 不是本机 ——
+  CI/dev 机设了 `HTTP_PROXY` 时，发往 `127.0.0.1` 自建镜像的请求会被送进
+  远程代理而 404。
+- **重定向链共享超时预算**（防 5 跳 × 30s 穿过 RPC 超时）；
+  **CONNECT 隧道 abort 自管**（外层 request 建立前 signal 无人受理 ——
+  真机 75s 配置挂 109s 的教训）；TLS 默认校验证书。
+- `maxBytes` 双闸（content-length 预检 + 流式中断），保住「64MB 上限」。
+- ⚠️ **计划任务环境变量不可见**：Windows 计划任务的启动动作**不带**用户环境变量，
+  在 `install.ps1` 里设 `NA_PROXY` 对任务里的 agent 无效 —— 要么写进任务的
+  `EnvironmentVariables`，要么配在 agent.json 的 `update` 段（被控端自己的配置，
+  不依赖任何外部环境）。
+
 ---
 
 ## 第 8 章 工程结构

@@ -7,6 +7,73 @@
 
 ## [未发布]
 
+> 本段为 **v2.1.0** 定稿段（版本统一见 `efe4744`）：selfupdate 代理出网、LKG 内容指针、
+> 三个架构审查 P0 修复、L2 三端暴露，以及 rollback / 看门狗 / na-gui 清理 / 收口。
+
+### 新增 —— 控制端 `nodeagent rollback`：从 LKG 回滚被控端（ARCH T03 / PRD P0-2）
+
+`rollback` 补上「新版本能启动但需要回退」的通道：读 LKG → 枚举备份（`*.bak`/`*.bak-*`，
+mtime 新→早）→ 分块流式 sha256 指纹匹配（`hash_full` 全量优先，老记录回落 12 位前缀）
+→ 覆盖写入口文件（同 deploy 姿势：就地覆写不用 rename，Windows 真机教训）→ 写后校验
+（失败用回滚源还原）→ 独立连接重启 → 90s 墙钟复核 `build.hash == LKG`。
+
+- `--dry-run` 只读零写（列出候选与匹配结果）；`--backup <路径>` 逃生门：显式指定
+  回滚源、跳过指纹匹配（用于 LKG 记录丢失/全部备份被污染的极端场景）。
+- 无 LKG / 无指纹匹配：列候选后零写退出（code 2），不碰被控端一个字节。
+- 纯函数（`planRollback` / `pickBackupByHash` / `hashRemoteFile`）与 IO 分离，
+  假 client 注入单测 19 例（含写后校验失败自动还原、多候选时序、Windows 路径）。
+- 能力圈边界写进 HELP 与 README：RPC 命令**需被控端可达**；「完全起不来」的场景
+  由看门狗接管（下节）。
+
+### 新增 —— 被控端启动看门狗：连续失败 N 次自动从 LKG 恢复（决策 R-1）
+
+rollback 覆盖不了「进程完全起不来」—— 没有监听可连，RPC 无能为力。看门狗跑在
+supervisor 链上（Windows 计划任务 / Linux systemd / macOS launchd 三端已接入），
+启动连续失败 N 次（默认 3）自动从 LKG 指纹匹配的备份恢复入口文件。
+
+- `scripts/startup-guard.mjs`（裸环境可跑：零项目依赖，只依赖 Node ≥22 内置模块）
+  + `scripts/lib/startup-guard-core.mjs`（纯函数零 import：状态机判断可单测）。
+- **30s 启动宽限期 + 端口探活**，两类误计数被消除：① agent 自身重启机制
+  （kill -9 / taskkill 打死长命进程）是计划内重启；② supervisor 重启造成的端口撞车
+  （新实例 EADDRINUSE 秒崩）—— 不区分的话连续 3 次即**误回滚好版本**。
+- 安全边界：**无 LKG / 无指纹匹配只记日志放行，绝不擦除 install-dir**；恢复目标
+  恒为 LKG（单一、已验证，无回滚循环）；恢复动作全量记 JSONL 日志。
+- 被控端启动成功后归零失败计数（`resetStartupGuardState`，`index.ts` 唯一改动点）；
+  守卫 spawn 时强制注入 `NODEAGENT_HOME = --data-dir`（Windows 计划任务动作不带
+  环境变量，不注入则 agent 数据目录与守卫漂移，恢复链路静默失效）。
+- Windows `RestartCount` 3 → 10：看门狗需要「连续失败 3 次 + 恢复」才生效，3 次不够用
+  （良性撞车退 0 不消耗重启次数，故 10 不会造成重启风暴）。
+
+### 新增 —— na-gui 陈旧计划任务白名单清理（ARCH B-P1-6）
+
+历史版本在被控端上注册过 `na-gui` 等旧名计划任务，漏删会留下「端口被占、
+新版本起不来」的幽灵任务。
+
+- `scripts/lib/scheduled-tasks.mjs`：`TASK_WHITELIST`（`nodeagent` / `na-gui` /
+  `nodeagent-console`）+ `planTaskCleanup` 纯函数。**白名单外一律不删** ——
+  误删用户自己的任务是比漏删严重得多的生产事故；精确匹配（大小写敏感），
+  宁可漏删也不模糊匹配。
+- `scripts/uninstall.ps1`：卸载末尾按白名单逐个注销（存在性检查 + 动作进日志）。
+- `scripts/control.ps1`：新增 `cleanup` 子命令（`control.cmd` 菜单第 8 项），
+  供「拿到端口占用提示后自救」。
+- 单测 10 例（白名单命中才删 / 白名单外零动作 / 空列表 / 重复名 / 脏输入）+
+  ps1 源码守卫与跨端一致性守卫（白名单不许 mjs 与 ps1 两边漂移，注入故障实测会红）。
+
+### 收口 —— L2 e2e 补齐 + 文档数字刷新与数字守卫（ARCH T05）
+
+- **e2e**：`run.mjs` 补 L2 平台门控用例（非 Windows 明确报
+  `E_UNSUPPORTED_PLATFORM`，按**错误名**断言不按 code —— 协议级错误才 throw，
+  能力执行失败走 `result.status=failed`）；`windows.mjs` 补 status/collect/verify
+  三条（字段与 manifest `returns_schema` 逐字对齐，collect 对非管理员环境 skip 容错）。
+  e2e 总数 33 → 50（34 通用 + 16 Windows 专属）。
+- **README 数字刷新**：52 项能力 · 42 个 MCP 工具 · 467 项单元测试 ·
+  50 项端到端用例 · 23 项 Rust 壳单测；补 `nodeagent rollback` 与看门狗段、
+  `na_audit_l2` 工具表项；删「控制台安装包只作为 CI artifact」过期行
+  （`9f95560` 起已随 Release 发布）。
+- **数字守卫** `tests/unit/docs-numbers.test.mjs`：README 五个数字与可复现实测口径
+  （manifest 条目 / defs.ts 工具 / node --test 实测 / e2e 源码 / Rust 属性）钉死，
+  不一致即红 —— 「增能力不改 README」从此会红（注入故障实测验证）。
+
 ### 修复 —— selfupdate 在境内**必然**失败（P0-1：裸 `fetch` 不读代理）
 
 真机症状：被控端自更新下载 `fetch failed`。根因不是网络差 —— Node 的 `fetch`（undici）
