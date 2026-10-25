@@ -9,6 +9,7 @@ REM    3) stop      - stop the scheduled task
 REM    4) restart   - stop then start
 REM    5) logs      - tail the agent's audit log
 REM    6) uninstall - remove task + firewall rule (7) purge config and exit
+REM    8) cleanup   - remove stale nodeagent tasks (whitelist only)
 REM
 REM  Usage:  control.cmd  [port]
 REM          port defaults to 8765; pass it only if the agent uses another.
@@ -43,6 +44,7 @@ echo   4) Restart agent
 echo   5) Show recent audit log
 echo   6) Uninstall ^(keep config^)
 echo   7) Uninstall and purge config
+echo   8) Cleanup stale tasks
 echo   Q) Quit
 echo ==========================================================
 echo.
@@ -67,6 +69,7 @@ if "%CHOICE%"=="4" call :RUN restart
 if "%CHOICE%"=="5" call :RUN logs
 if "%CHOICE%"=="6" call :RUN uninstall
 if "%CHOICE%"=="7" call :RUN uninstall-purge
+if "%CHOICE%"=="8" call :RUN cleanup
 goto :MENU
 
 :QUIT

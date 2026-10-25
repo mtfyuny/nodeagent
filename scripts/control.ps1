@@ -10,7 +10,7 @@
     Chinese comments then break string boundaries -> bogus syntax errors.
 
 .PARAMETER Action
-    status | start | stop | restart | logs | uninstall | uninstall-purge
+    status | start | stop | restart | logs | cleanup | uninstall | uninstall-purge
 
 .EXAMPLE
     .\control.ps1 -Action status
@@ -18,7 +18,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('status', 'start', 'stop', 'restart', 'logs', 'uninstall', 'uninstall-purge')]
+    [ValidateSet('status', 'start', 'stop', 'restart', 'logs', 'cleanup', 'uninstall', 'uninstall-purge')]
     [string]$Action,
     [int]$Port = 8765
 )
@@ -31,6 +31,13 @@ function Write-Warn($m) { Write-Host "[!] $m" -ForegroundColor Yellow }
 function Write-Err($m)  { Write-Host "[x] $m" -ForegroundColor Red }
 
 $taskName = "nodeagent"
+
+# B-P1-6 / T05：计划任务白名单。历史版本注册过 na-gui 等旧名任务，漏删会留下
+# 「端口被占、新版本起不来」的幽灵任务。铁律：只删白名单内**且实际存在**的
+# 任务，禁通配删除 —— 误删用户自己的任务是比漏删严重得多的生产事故。
+# 与 scripts/lib/scheduled-tasks.mjs 的 TASK_WHITELIST 同口径
+# （tests/unit/na-gui-cleanup.test.mjs 有跨端一致性守卫，白名单不许两边漂移）。
+$taskWhitelist = @("nodeagent", "na-gui", "nodeagent-console")
 
 # 数据目录：必须与 agent 侧一致 —— apps/agent/src/config.ts 的 agentDir() 是
 #   process.env.NODEAGENT_HOME ?? join(homedir(), '.nodeagent')
@@ -205,15 +212,44 @@ function Show-Logs {
     Write-Host ""
 }
 
+# ── cleanup（白名单清理陈旧计划任务）────────────────────────────────────────────
+function Clear-StaleTasks {
+    if (-not (Test-Admin)) {
+        Write-Err "清理计划任务需要管理员权限，请右键 control.cmd → 以管理员身份运行"
+        return
+    }
+    Write-Step "清理 nodeagent 历史计划任务（仅白名单内且存在的）..."
+    # -ccontains 为大小写敏感包含，与 scheduled-tasks.mjs 的精确匹配同口径
+    $existing = Get-ScheduledTask | Select-Object -ExpandProperty TaskName
+    foreach ($name in $taskWhitelist) {
+        if ($existing -ccontains $name) {
+            Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+            Write-Ok "已删除计划任务: $name"
+        } else {
+            Write-Host "  - $name (不存在，跳过)"
+        }
+    }
+    Write-Host ""
+    Write-Host "  提示：白名单外的任务一律不碰（误删他人任务是生产事故）。" -ForegroundColor DarkGray
+    Write-Host "  若端口仍被占用，用 status 子命令查看占用进程 PID 后手动处理。" -ForegroundColor DarkGray
+}
+
 # ── uninstall ─────────────────────────────────────────────────────────────────
 function Uninstall-Agent([bool]$Purge) {
     if (-not (Test-Admin)) {
         Write-Err "卸载需要管理员权限，请右键 control.cmd → 以管理员身份运行"
         return
     }
-    Write-Step "停止并注销计划任务..."
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Step "停止并注销计划任务（白名单内且存在的）..."
+    $existing = Get-ScheduledTask | Select-Object -ExpandProperty TaskName
+    foreach ($name in $taskWhitelist) {
+        if ($existing -ccontains $name) {
+            Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
+            Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
+            Write-Ok "已删除计划任务: $name"
+        }
+    }
 
     Write-Step "移除防火墙规则..."
     Get-NetFirewallRule -DisplayName "nodeagent (TCP $Port)" -ErrorAction SilentlyContinue |
@@ -235,6 +271,7 @@ switch ($Action) {
     'stop'            { Stop-Agent }
     'restart'         { Stop-Agent; Start-Sleep -Seconds 1; Start-Agent }
     'logs'            { Show-Logs }
+    'cleanup'         { Clear-StaleTasks }
     'uninstall'       { Uninstall-Agent -Purge $false }
     'uninstall-purge' { Uninstall-Agent -Purge $true }
 }
