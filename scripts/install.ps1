@@ -206,7 +206,25 @@ Write-Ok "Inbound rule allowed on TCP $Port"
 # 6. Scheduled task
 Write-Step "Registering scheduled task..."
 $taskName = "nodeagent"
-$action   = New-ScheduledTaskAction -Execute $nodeExe -Argument "`"$agentJs`"" -WorkingDirectory $ProjectRoot
+# v2.1.0 看门狗（决策 R-1）：启动动作包一层 scripts/startup-guard.mjs ——
+#   被控端「启动连续失败 N 次」时自动从 LKG 恢复入口文件。
+#   为什么需要：nodeagent rollback 是 RPC 命令，进程完全起不来时无监听可连，
+#   CLI 救不了（ARCH A-P0-6）；看门狗跑在 supervisor 链上，不需要被控端可达。
+# 脚本位置：便携包内随 scripts/ 一起分发；开发模式用仓库 scripts/。
+# 缺文件时**兜底直启 agent**（不因少一个脚本而装不上），行为与旧版一致。
+$guardScript = Join-Path $PSScriptRoot "scripts\startup-guard.mjs"
+if (-not (Test-Path $guardScript)) { $guardScript = Join-Path $ProjectRoot "scripts\startup-guard.mjs" }
+$guardLib = Join-Path (Split-Path -Parent $guardScript) "lib\startup-guard-core.mjs"
+if ((Test-Path $guardScript) -and (Test-Path $guardLib)) {
+    $agentHome = Split-Path -Parent $agentJs
+    # 被看守的是「完整启动命令」（-- 之后原样 spawn）：node <agent.mjs>
+    $guardArgs = "`"$guardScript`" --data-dir `"$cfgDir`" --lkg-dir `"$agentHome`" --install-dir `"$agentHome`" --threshold 3 -- `"$nodeExe`" `"$agentJs`""
+    $action = New-ScheduledTaskAction -Execute $nodeExe -Argument $guardArgs -WorkingDirectory $ProjectRoot
+    Write-Ok "启动动作已包一层看门狗（连续失败 3 次自动从 LKG 恢复）"
+} else {
+    Write-Warn "未找到看门狗脚本（$guardScript）—— 按原样直启 agent（无自动恢复）"
+    $action = New-ScheduledTaskAction -Execute $nodeExe -Argument "`"$agentJs`"" -WorkingDirectory $ProjectRoot
+}
 
 # 触发器：登录时（默认）+ 可选开机时；无人值守模式下开机触发器才真正有意义
 $triggers = @(New-ScheduledTaskTrigger -AtLogOn)
@@ -214,9 +232,12 @@ if ($AtStartup -or $Unattended) {
     $triggers += New-ScheduledTaskTrigger -AtStartup
 }
 
-# 自愈：异常退出后自动重启（最多 3 次，间隔 1 分钟），且不设执行时长上限
+# 自愈：异常退出后自动重启（间隔 1 分钟），且不设执行时长上限。
+# v2.1.0：RestartCount 3 → 10 —— 看门狗要「连续失败 3 次」才触发 LKG 恢复，
+#   加上恢复本身可能需要再起一次，3 次不够用（会在恢复前就放弃）。
+#   良性撞车（端口已被别的实例服务）时看门狗直接退 0，不消耗重启次数。
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 10 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -StartWhenAvailable
 
 # 登录类型决定「能干什么」：

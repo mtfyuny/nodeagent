@@ -213,6 +213,26 @@ mkdir -p "$INSTALL_DIR" "$DATA_DIR"
 install -m 0644 "$AGENT_JS_SRC" "$INSTALL_DIR/agent.mjs"
 ok "已安装：$INSTALL_DIR/agent.mjs（$(wc -c < "$INSTALL_DIR/agent.mjs" | tr -d ' ') 字节）"
 
+# ---------------- 看门狗（v2.1.0，决策 R-1） ----------------
+#
+# 启动连续失败 N 次自动从 LKG 恢复入口文件。
+# 为什么需要：nodeagent rollback 是 RPC 命令，被控端「完全起不来」时无监听可连，
+# CLI 救不了（ARCH A-P0-6）；看门狗跑在 supervisor 链上，不要求被控端可达。
+# ⚠️ 两个文件必须保持相对位置一起安装：guard 同目录的 lib/ 下是它的核心纯函数。
+GUARD_MJS="$PROJECT_ROOT/scripts/startup-guard.mjs"
+GUARD_LIB="$PROJECT_ROOT/scripts/lib/startup-guard-core.mjs"
+if [ -f "$GUARD_MJS" ] && [ -f "$GUARD_LIB" ]; then
+  mkdir -p "$INSTALL_DIR/scripts/lib"
+  install -m 0644 "$GUARD_MJS" "$INSTALL_DIR/scripts/startup-guard.mjs"
+  install -m 0644 "$GUARD_LIB" "$INSTALL_DIR/scripts/lib/startup-guard-core.mjs"
+  # 被看守的是「完整启动命令」（-- 之后原样 spawn）：node agent.mjs
+  AGENT_CMD="$NODE_BIN $INSTALL_DIR/scripts/startup-guard.mjs --data-dir $DATA_DIR --lkg-dir $INSTALL_DIR --install-dir $INSTALL_DIR --threshold 3 -- $NODE_BIN $INSTALL_DIR/agent.mjs"
+  ok "看门狗就绪：启动连续失败 3 次自动从 LKG 恢复（日志 $DATA_DIR/logs/startup-guard.log）"
+else
+  AGENT_CMD="$NODE_BIN $INSTALL_DIR/agent.mjs"
+  warn "未找到看门狗脚本（$GUARD_MJS）—— 按原样直启 agent（无自动恢复）"
+fi
+
 # ---------------- 配置：复用既有密钥，否则生成 ----------------
 
 CFG="$DATA_DIR/agent.json"
@@ -279,12 +299,15 @@ Wants=network-online.target
 Type=simple
 # 数据目录（含密钥与审计日志）—— 与 agent 侧 agentDir() 一致
 Environment=NODEAGENT_HOME=$DATA_DIR
-ExecStart=$NODE_BIN $INSTALL_DIR/agent.mjs
+# v2.1.0：ExecStart 包一层看门狗（$AGENT_CMD，见上文「看门狗」节）。
+# 崩溃自拉起由 Restart=always 负责；看门狗负责「连续失败 N 次从 LKG 恢复」。
+ExecStart=$AGENT_CMD
 WorkingDirectory=$INSTALL_DIR
 # 崩溃自拉起（对齐 Windows 计划任务的重启语义）
 Restart=always
 RestartSec=3
-# 优雅停止：先 SIGTERM（agent 会关掉监听与审计写入），超时再 SIGKILL
+# 优雅停止：先 SIGTERM（agent 会关掉监听与审计写入），超时再 SIGKILL。
+# 看门狗收到 SIGTERM 会转发给子进程后退出，不会被误记成「启动失败」。
 KillSignal=SIGTERM
 TimeoutStopSec=15
 # 日志进 journald：journalctl -u $UNIT_NAME -f

@@ -122,6 +122,17 @@ async function main() {
   copyFileSync(join(root, 'scripts', 'control.ps1'), join(PKG_DIR, 'control.ps1'));
   copyFileSync(join(root, 'scripts', 'uninstall.ps1'), join(PKG_DIR, 'uninstall.ps1'));
 
+  // 看门狗（v2.1.0，决策 R-1）：install.ps1 把计划任务的启动动作包一层它 ——
+  //   被控端「启动连续失败 3 次」时自动从 LKG 恢复入口文件。
+  // ⚠️ 必须保持 scripts/lib/ 的相对位置：startup-guard.mjs 以 './lib/startup-guard-core.mjs'
+  //    相对导入其核心纯函数（裸环境零依赖，见该文件头）。
+  mkdirSync(join(PKG_DIR, 'scripts', 'lib'), { recursive: true });
+  copyFileSync(join(root, 'scripts', 'startup-guard.mjs'), join(PKG_DIR, 'scripts', 'startup-guard.mjs'));
+  copyFileSync(
+    join(root, 'scripts', 'lib', 'startup-guard-core.mjs'),
+    join(PKG_DIR, 'scripts', 'lib', 'startup-guard-core.mjs'),
+  );
+
   // 一键入口：.cmd 必须**纯 ASCII**。CMD 的代码页（中文 Windows = 936/GBK）
   // 无法可靠往返 UTF-8，中文提示一律交给带 BOM 的 .ps1 去输出。
   for (const cmd of ['install.cmd', 'control.cmd', 'run-portable.cmd']) {

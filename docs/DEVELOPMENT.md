@@ -728,6 +728,65 @@ const timer = setTimeout(() => {
 | 证书 | 自签证书（两端固定校验，防中间人） |
 | 连接方向 | 控制端主动 → 被控端监听 |
 
+### 7.4 被控端自启与看门狗（v2.1.0，决策 R-1）
+
+被控端的启动链是：**外层 supervisor → 看门狗（`scripts/startup-guard.mjs`）→ agent**。
+看门狗解决 `nodeagent rollback` 覆盖不到的场景：进程**完全起不来**时没有监听可连，
+RPC 命令无能为力；看门狗跑在 supervisor 链上，启动连续失败 N 次（默认 3）自动从
+LKG 恢复入口文件。判据与边界见 `docs/DELIVERY-PIPELINE.md` §6。
+
+| 平台 | supervisor | 接入点（仓库文件） |
+|---|---|---|
+| Windows | 计划任务 `nodeagent` | `scripts/install.ps1` 的 `New-ScheduledTaskAction`（启动动作包一层 guard，`RestartCount 10`） |
+| Linux | systemd unit `nodeagent` | `scripts/install-linux.sh` 的 `ExecStart`（包一层 guard，`Restart=always` 负责重启） |
+| macOS | launchd LaunchAgent | **无安装器** —— 手工按下方 plist 接入（仓库不含 macOS 被控端安装器） |
+
+**Windows / Linux 的接入由安装器自动完成**，无需手工配置；`install.ps1` 找不到看门狗
+脚本时按原样直启 agent（兜底，不因缺脚本而装不上）。
+
+**macOS 手工接入（launchd）**——被控端以 LaunchAgent 形式常驻时，把
+`ProgramArguments` 包一层看门狗（`~/Library/LaunchAgents/com.nodeagent.agent.plist`）：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.nodeagent.agent</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/nodeagent/runtime/bin/node</string>
+    <string>/opt/nodeagent/scripts/startup-guard.mjs</string>
+    <string>--data-dir</string><string>/Users/Shared/.nodeagent</string>
+    <string>--lkg-dir</string><string>/opt/nodeagent</string>
+    <string>--install-dir</string><string>/opt/nodeagent</string>
+    <string>--threshold</string><string>3</string>
+    <string>--</string>
+    <string>/opt/nodeagent/runtime/bin/node</string>
+    <string>/opt/nodeagent/agent.mjs</string>
+  </array>
+  <key>WorkingDirectory</key><string>/opt/nodeagent</string>
+  <key>EnvironmentVariables</key>
+  <dict><key>NODEAGENT_HOME</key><string>/Users/Shared/.nodeagent</string></dict>
+  <key>RunAtLoad</key><true/>
+  <!-- 退出码非 0 才拉起（0 = 服务已由别的实例提供 / 已干净停止）；
+       配合 ThrottleInterval 防崩溃启动风暴 -->
+  <key>KeepAlive</key>
+  <dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/opt/nodeagent/logs/agent.out.log</string>
+  <key>StandardErrorPath</key><string>/opt/nodeagent/logs/agent.err.log</string>
+</dict>
+</plist>
+```
+
+加载：`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.nodeagent.agent.plist`。
+看门狗日志（恢复动作、失败计数）在 `<data-dir>/logs/startup-guard.log`（JSONL）。
+
+**铁律**：看门狗自身必须「裸环境可跑」——零项目依赖、不 import 项目内模块，
+只依赖 Node ≥22 内置模块 + 同目录 `lib/startup-guard-core.mjs`（纯函数）。
+分发时两个文件必须保持相对位置一起拷贝（pack.mjs / install-linux.sh 已保证）。
+
 ---
 
 ## 第 8 章 工程结构
