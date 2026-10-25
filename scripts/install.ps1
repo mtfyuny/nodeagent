@@ -218,6 +218,8 @@ $guardLib = Join-Path (Split-Path -Parent $guardScript) "lib\startup-guard-core.
 if ((Test-Path $guardScript) -and (Test-Path $guardLib)) {
     $agentHome = Split-Path -Parent $agentJs
     # 被看守的是「完整启动命令」（-- 之后原样 spawn）：node <agent.mjs>
+    # 注意：计划任务动作不带环境变量，NODEAGENT_HOME 由看门狗 spawn 时注入
+    #       （--data-dir 即数据目录，见 startup-guard.mjs 的 spawnEnv）
     $guardArgs = "`"$guardScript`" --data-dir `"$cfgDir`" --lkg-dir `"$agentHome`" --install-dir `"$agentHome`" --threshold 3 -- `"$nodeExe`" `"$agentJs`""
     $action = New-ScheduledTaskAction -Execute $nodeExe -Argument $guardArgs -WorkingDirectory $ProjectRoot
     Write-Ok "启动动作已包一层看门狗（连续失败 3 次自动从 LKG 恢复）"

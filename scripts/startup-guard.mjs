@@ -208,6 +208,24 @@ export function restoreFromLkg({ dataDir, lkgDir, installDir, entry }) {
   }
 }
 
+// ---------- 被看守进程的环境 ----------
+
+/**
+ * 被看守进程（agent）的运行环境：**强制注入 NODEAGENT_HOME = data-dir**。
+ *
+ * 为什么强制：agent 的 `agentDir()`（数据目录、LKG 文件、归零状态文件所在地）
+ * 由环境变量 NODEAGENT_HOME 决定。而 Windows 计划任务的
+ * `New-ScheduledTaskAction` **无法携带环境变量**，若安装进程恰好持有
+ * **进程级** NODEAGENT_HOME，agent 运行时的 agentDir() 就会与守卫的
+ * --data-dir 漂移：守卫读不到 LKG/状态文件（安全退化：no-lkg 放行，
+ * 但看门狗白养）。由守卫把自己认定的 data-dir 显式传给被看守进程，
+ * 三端行为即与 supervisor 环境解耦且一致（Linux unit / macOS plist 的
+ * EnvironmentVariables 本就是同值，双保险，幂等无害）。
+ */
+export function spawnEnv(dataDir, baseEnv = process.env) {
+  return { ...baseEnv, NODEAGENT_HOME: dataDir };
+}
+
 // ---------- 端口探活 ----------
 
 /**
@@ -302,7 +320,11 @@ const USAGE = '用法: node startup-guard.mjs --data-dir <目录> --install-dir 
  */
 async function supervise(opts, port) {
   const [cmdName, ...cmdArgs] = opts.cmd;
-  const child = spawn(cmdName, cmdArgs, { stdio: 'inherit', cwd: opts.installDir, env: process.env });
+  // NODEAGENT_HOME 强制为 data-dir：agentDir()（LKG/状态文件所在地）必须与
+  // 守卫读的 --data-dir 是同一个目录，否则恢复链路静默失效（见 spawnEnv 注释）
+  const child = spawn(cmdName, cmdArgs, {
+    stdio: 'inherit', cwd: opts.installDir, env: spawnEnv(opts.dataDir),
+  });
 
   let stopping = false;
   const forwardSignal = (sig) => {

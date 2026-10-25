@@ -25,6 +25,7 @@ import {
   readStateFile,
   resolvePort,
   restoreFromLkg,
+  spawnEnv,
   statePath,
   writeState,
 } from '../../scripts/startup-guard.mjs';
@@ -213,6 +214,15 @@ test('parseGuardArgs：-- 之后是完整启动命令；缺值/未知参数报�
   assert.equal(parseGuardArgs([]).cmd.length, 0, '没有 -- 就没有启动命令');
   assert.throws(() => parseGuardArgs(['--data-dir']), /缺少取值/);
   assert.throws(() => parseGuardArgs(['--wat']), /未知参数/);
+});
+
+test('spawnEnv：强制注入 NODEAGENT_HOME = data-dir，其余环境原样保留', () => {
+  const env = spawnEnv('/data/na', { PATH: '/usr/bin', NODEAGENT_HOME: '/stale' });
+  assert.equal(env.NODEAGENT_HOME, '/data/na',
+    'data-dir 是权威：覆盖陈旧值，防 agentDir() 与守卫 data-dir 漂移（Windows 计划任务不带环境变量）');
+  assert.equal(env.PATH, '/usr/bin', '其余环境变量原样保留');
+  const inherit = spawnEnv('/data/na');
+  assert.equal(inherit.NODEAGENT_HOME, '/data/na', '默认继承当前进程环境');
 });
 
 // ---------- IO 集成（真实临时目录） ----------
