@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { h, onMounted, ref } from "vue";
+import { computed, h, onMounted, ref } from "vue";
 import {
   NCard,
   NDataTable,
@@ -11,11 +11,14 @@ import {
   NTag,
   NEmpty,
   NAlert,
+  NPopconfirm,
+  NDescriptions,
+  NDescriptionsItem,
   useMessage,
   type DataTableColumns,
 } from "naive-ui";
 import { useConnStore } from "../stores/conn";
-import type { AuditEntry, AuditListResult, AuditVerifyResult } from "../types";
+import type { AuditEntry, AuditListResult, AuditVerifyResult, AuditL2Result } from "../types";
 import { formatTime } from "../utils/format";
 
 const conn = useConnStore();
@@ -127,6 +130,80 @@ async function exportJsonl() {
   }
 }
 
+// ---------- L2 系统级审计（system.audit.l2，仅 Windows）----------
+
+/**
+ * L2 补的是 L1 结构上记不到的那块：攻击者绕过 agent 直接操作、或把 agent 停掉时，
+ * 上面的审计表全盲。L2 采集操作系统自己的审计事件（Windows Security 日志）归一化落盘。
+ *
+ * ⚠️ 信任边界：采集器与 agent 同权限，本地 audit-l2.log 只是归一化副本，
+ * 防篡改依赖把记录转发出机（界面文案已如实说明，不夸大）。
+ */
+const l2Loading = ref(false);
+const l2Result = ref<AuditL2Result | null>(null);
+const l2SinceHours = ref(24);
+const l2Limit = ref(1000);
+
+async function runL2(action: "status" | "enable" | "collect" | "verify") {
+  l2Loading.value = true;
+  try {
+    const args: Record<string, unknown> = { action };
+    if (action === "collect") {
+      args.since = Date.now() - l2SinceHours.value * 3600 * 1000;
+      args.limit = l2Limit.value;
+    }
+    l2Result.value = await conn.ok<AuditL2Result>("system.audit.l2", args);
+  } catch (e) {
+    // 平台不支持时错误信息里已带「仅支持 Windows」—— 原样透出，不包装
+    msg.error(`L2 ${action} 失败：${e}`);
+    l2Result.value = null;
+  } finally {
+    l2Loading.value = false;
+  }
+}
+
+/** 把 L2 返回（四 action 属性并集，只出现本次相关字段）摊成描述列表。 */
+const l2Rows = computed(() => {
+  const r = l2Result.value;
+  if (!r) return [];
+  const rows: { label: string; text: string }[] = [];
+  const push = (label: string, v: string | number | boolean | undefined | null) => {
+    if (v === undefined || v === null) return;
+    rows.push({ label, text: typeof v === "boolean" ? (v ? "是" : "否") : String(v) });
+  };
+  // status
+  push("平台", r.platform);
+  push("受支持", r.supported);
+  push("禁用旧版策略", r.legacy_policy_disabled);
+  push("命令行记录", r.cmdline_logging);
+  push("已装 Sysmon", r.sysmon_installed);
+  push("副本文件", r.file);
+  push("副本存在", r.file_exists);
+  // enable
+  push("已启用", r.enabled);
+  push("已开启子类", r.policies?.join("、"));
+  push("提示", r.hint);
+  // collect
+  push("采集到", r.collected);
+  push("已落盘", r.written);
+  push("起始时间", r.since != null ? formatTime(r.since) : undefined);
+  push("条数上限", r.limit);
+  // verify
+  push("校验通过", r.ok);
+  push("已校验", r.checked);
+  if (r.broken_at) {
+    push(
+      "首个断点",
+      r.broken_at.file
+        ? `${r.broken_at.file} 第 ${r.broken_at.line ?? "?"} 行${r.broken_at.reason ? `（${r.broken_at.reason}）` : ""}`
+        : `第 ${r.broken_at.line ?? "?"} 行${r.broken_at.reason ? `（${r.broken_at.reason}）` : ""}`,
+    );
+  }
+  // 说明类放最后
+  push("说明", r.note);
+  return rows;
+});
+
 onMounted(() => {
   if (conn.connected) load();
 });
@@ -176,6 +253,83 @@ onMounted(() => {
 
       <n-empty :show-icon="false" v-if="!entries.length" description="暂无审计记录" size="small" />
       <n-data-table v-else :columns="cols" :data="entries" :bordered="false" size="small" :max-height="560" />
+    </n-card>
+
+    <n-card size="small" style="margin-top: 12px">
+      <template #header>
+        <n-space align="center">
+          <span>L2 系统级审计</span>
+          <n-text depth="3" style="font-size: 12px">操作系统自己的审计事件（Windows Security 日志）</n-text>
+          <n-tag size="small" :type="conn.isWindows ? 'info' : 'warning'">
+            {{ conn.isWindows ? "当前被控端受支持" : "仅 Windows" }}
+          </n-tag>
+        </n-space>
+      </template>
+      <template #header-extra>
+        <n-space align="center">
+          <n-button size="small" :loading="l2Loading" :disabled="!conn.platformReady" @click="runL2('status')">
+            查状态
+          </n-button>
+          <n-button size="small" :loading="l2Loading" :disabled="!conn.platformReady" @click="runL2('collect')">
+            拉取采集
+          </n-button>
+          <n-button size="small" :loading="l2Loading" :disabled="!conn.platformReady" @click="runL2('verify')">
+            校验 L2 链
+          </n-button>
+          <n-popconfirm :show-icon="false" @positive-click="runL2('enable')">
+            <template #trigger>
+              <n-button size="small" type="warning" :loading="l2Loading" :disabled="!conn.platformReady">
+                启用策略
+              </n-button>
+            </template>
+            将开启 Windows 高级审计策略（进程创建 4688 / 登录 4624/4625 / 进程终止 4689）并记录命令行。
+            需要<strong>管理员权限</strong>，未提权会被拒。确定？
+          </n-popconfirm>
+        </n-space>
+      </template>
+
+      <n-alert v-if="conn.nodeOs && !conn.isWindows" type="warning" style="margin-bottom: 12px">
+        被控端当前为 {{ conn.nodeOs }} —— L2 采集仅落地 Windows（Linux auditd / macOS ESF 未实现，原因见
+        docs/AUDIT-L2.md）。按钮已禁用，避免点了才报错。
+      </n-alert>
+      <n-alert v-else type="default" style="margin-bottom: 12px">
+        L1 只记录经过 agent 的调用；攻击者绕过 agent、或把 agent 停掉时 L1 全盲，L2 补的正是这块。
+        本地副本防篡改价值有限，真正的独立性依赖把记录<strong>转发出机</strong>。
+      </n-alert>
+
+      <n-space v-if="l2Rows.length" vertical size="small">
+        <n-space align="center">
+          <n-text depth="3" style="font-size: 12px">采集窗口（小时）</n-text>
+          <n-input-number
+            v-model:value="l2SinceHours"
+            :min="1"
+            :max="720"
+            :step="1"
+            size="small"
+            style="width: 110px"
+          />
+          <n-text depth="3" style="font-size: 12px">条数上限</n-text>
+          <n-input-number
+            v-model:value="l2Limit"
+            :min="1"
+            :max="5000"
+            :step="100"
+            size="small"
+            style="width: 120px"
+          />
+        </n-space>
+        <n-descriptions :column="2" size="small" label-placement="left" bordered>
+          <n-descriptions-item v-for="row in l2Rows" :key="row.label" :label="row.label">
+            {{ row.text }}
+          </n-descriptions-item>
+        </n-descriptions>
+      </n-space>
+      <n-empty
+        v-else-if="!l2Loading"
+        :show-icon="false"
+        description="点「查状态」查看被控端审计策略是否已启用"
+        size="small"
+      />
     </n-card>
   </div>
 </template>

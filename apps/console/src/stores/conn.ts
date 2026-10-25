@@ -14,7 +14,7 @@ export interface AgentEvent {
  * 仅在被控端为 Windows 时可用（其余平台返回 E_UNSUPPORTED_PLATFORM）。
  * 前端据此**事前门控**，而不是发出注定失败的请求再解释错误。
  */
-export const WINDOWS_ONLY_CAPS = ["app.list", "app.install", "system.service.list"] as const;
+export const WINDOWS_ONLY_CAPS = ["app.list", "app.install", "system.service.list", "system.audit.l2"] as const;
 
 export const useConnStore = defineStore("conn", () => {
   const state = ref<string>("closed");

@@ -168,15 +168,24 @@ test('平台门控：控制台的 WINDOWS_ONLY_CAPS 与被控端抛 UNSUPPORTED_
       .filter(Boolean),
   );
 
-  // 从被控端实现里找平台门控点：`UNSUPPORTED_PLATFORM` 出现处附近的能力名。
+  // 从被控端实现里找平台门控点。
+  // ⚠️ 2026-10-25（v2.1.0）：扫描范围原只有 app.ts + system.ts 两种写法
+  //    （requireWindows(...) 与「仅在被控端为 Windows 时可用」字样）。
+  //    audit-l2.ts 的门控是裸 throw UNSUPPORTED_PLATFORM，两种模式都扫不到 →
+  //    把 system.audit.l2 加进 WINDOWS_ONLY_CAPS 反而会让本守卫报红（少扫一个文件
+  //    就「清单不一致」）。现 audit-l2.ts 已改用统一 assertWindows，且本守卫同步
+  //    纳入该文件与 assertWindows 模式 —— 覆盖面扩大，不是放行。
   const gated = new Set();
   for (const rel of [
     ['apps', 'agent', 'src', 'capabilities', 'app.ts'],
     ['apps', 'agent', 'src', 'capabilities', 'system.ts'],
+    ['apps', 'agent', 'src', 'capabilities', 'audit-l2.ts'],
   ]) {
     const src = readFileSync(join(repoRoot, ...rel), 'utf8');
     // requireWindows('app.xxx') 与 `${capability} 仅在被控端为 Windows 时可用` 两种写法
     for (const mm of src.matchAll(/requireWindows\(\s*['"]([\w.]+)['"]/g)) gated.add(mm[1]);
+    // util/platform.ts 的统一门控（assertWindows → assertPlatform(cap, 'win32')）
+    for (const mm of src.matchAll(/assertWindows\(\s*['"]([\w.]+)['"]/g)) gated.add(mm[1]);
     for (const mm of src.matchAll(/['"]([\w.]+) 仅在被控端为 Windows 时可用['"]/g)) {
       // 该文件里 system.service.list 是以字面量写的；app.ts 是模板串（已由上面捕获）
       if (mm[1].includes('.')) gated.add(mm[1]);

@@ -36,6 +36,14 @@ export const AUDIT_TYPES = [
   'net.deny',
   /** v19：agent 自更新（拉取式） */
   'agent.update',
+  /**
+   * v2.1.0：**L2 系统级审计事件**（Windows Security 日志归一化副本，audit-l2.ts 写入）。
+   *
+   * 为什么单独一个类型而不复用 `agent.start`：L2 采集/启用与 agent 进程生命周期
+   * 毫无关系，混在一起会让「agent 重启过几次」的统计混入「L2 策略动过几次」。
+   * 且控制台筛 `agent` 前缀时会把两者混在一起——L2 事件应可被单独筛出。
+   */
+  'agent.l2',
   /** v2.0.0：连接空闲被主动断开 */
   'session.idle_close',
   /** v2.0.3：被拒的请求统一留痕（畸形报文 / 未认证 / 参数非法 / 能力不存在） */

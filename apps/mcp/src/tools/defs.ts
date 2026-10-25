@@ -166,6 +166,27 @@ export const TOOLS = [
     },
   },
   {
+    name: 'na_audit_l2',
+    description:
+      'L2 系统级审计兜底（仅 Windows）：采集操作系统自己的审计事件（Windows Security 日志），补 na_audit 结构上记不到的那块 —— ' +
+      '攻击者绕过 agent 直接操作、或把 agent 停掉时 na_audit 全盲。' +
+      'action: status=查策略是否启用 / enable=开启（需管理员）/ collect=拉取并归一化落盘 / verify=校验 L2 链。' +
+      '⚠️ 本地副本防篡改价值有限，真正的独立性依赖把记录转发出机。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['status', 'enable', 'collect', 'verify'],
+          description: 'status（默认）/ enable / collect / verify',
+        },
+        since: { type: 'integer', description: 'collect 的起始时间（Unix ms），默认 24 小时内' },
+        limit: { type: 'integer', minimum: 1, maximum: 5000, description: 'collect 条数上限，默认 1000' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'na_discover',
     description:
       '发现局域网内可用的 nodeagent 被控端设备（监听 UDP 广播）。当用户问"有哪些 Windows 机器可用"、或尚未配置被控端时使用。',

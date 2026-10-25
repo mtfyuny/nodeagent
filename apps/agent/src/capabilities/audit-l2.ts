@@ -2,7 +2,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { CapabilityError, ErrorCodes } from '@nodeagent/protocol';
-import { IS_WINDOWS, execCommand } from '../util/exec.js';
+import { execCommand } from '../util/exec.js';
+import { assertWindows } from '../util/platform.js';
 import { agentDir } from '../config.js';
 import { audit } from '../audit.js';
 
@@ -187,15 +188,12 @@ async function collectWindows(sinceMs: number, limit: number): Promise<Omit<L2En
 export async function auditL2(args: Args): Promise<unknown> {
   const action = (args['action'] as string | undefined) ?? 'status';
 
-  if (!IS_WINDOWS) {
-    // 明确区分「平台不支持」与「失败」—— 避免调用方误以为是权限问题
-    throw new CapabilityError(
-      ErrorCodes.UNSUPPORTED_PLATFORM,
-      'L2 采集当前仅落地 Windows。Linux（auditd）与 macOS（ESF）见 docs/AUDIT-L2.md —— ' +
-        'macOS 侧受 Apple entitlement 限制，个人自签无法启用，故未实现。',
-      { platform: process.platform },
-    );
-  }
+  // 平台门控走统一 assertWindows（与 app.* / system.service.list 同一形状）：
+  // ① 错误信息格式统一（能力名 + 未实现平台 + 受支持平台）；
+  // ② 让 console-contract 的平台门控守卫扫得到本能力（裸 throw 会漏检 → 控制台
+  //    WINDOWS_ONLY_CAPS 少列一项 → 非 Windows 被控端上按钮照常显示，点了才报错）。
+  // 平台现状与 Linux/macOS 未实现的原因见文件头注释与 docs/AUDIT-L2.md。
+  assertWindows('system.audit.l2');
 
   if (action === 'status') return l2Status();
   if (action === 'enable') return await l2Enable();
@@ -204,7 +202,7 @@ export async function auditL2(args: Args): Promise<unknown> {
     const limit = Math.max(1, Math.min(5000, (args['limit'] as number | undefined) ?? 1000));
     const entries = await collectWindows(since, limit);
     const written = appendL2(entries);
-    audit({ type: 'agent.start', status: 'ok', reason: `l2.collect written=${written} since=${new Date(since).toISOString()}` });
+    audit({ type: 'agent.l2', status: 'ok', reason: `l2.collect written=${written} since=${new Date(since).toISOString()}` });
     return {
       collected: entries.length,
       written,
@@ -283,7 +281,7 @@ async function l2Enable(): Promise<unknown> {
       { detail: (r.stderr || r.stdout).slice(0, 300) },
     );
   }
-  audit({ type: 'agent.start', status: 'ok', reason: 'l2.enable windows audit policy' });
+  audit({ type: 'agent.l2', status: 'ok', reason: 'l2.enable windows audit policy' });
   return {
     enabled: true,
     platform: 'windows',

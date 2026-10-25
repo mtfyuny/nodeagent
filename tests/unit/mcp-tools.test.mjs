@@ -16,16 +16,25 @@ const DEFS = fileURLToPath(new URL('../../apps/mcp/src/tools/defs.ts', import.me
 const src = readFileSync(DEFS, 'utf8');
 
 /** 拆分时记录的基线（顺序敏感）。改工具清单时**必须**同步更新此值。 */
-const BASELINE_SEQ_SHA = '69e8533c42c302f8e5404004b76bb6d8c4ad4bcec3d57711cb1c4de128d892b7';
+const BASELINE_SEQ_SHA = '68c7715eece68c6ba077b9c21c83a02e013c19b6aec9e57079b81e34ad9dad4d';
 
+/**
+ * 工具名序列。
+ *
+ * ⚠️ 2026-10-25（v2.1.0）：正则原为 `na_[a-z_]+`，**匹配不了带数字的工具名**——
+ *   `na_audit_l2` 里的 `2` 直接漏扫（新增了工具但两个数量/序列守卫毫无知觉，
+ *   等于没守）。已放宽松到 `[a-z0-9_]+`。宁可放宽字符集，不可再漏工具。
+ */
 function toolNames() {
-  return [...src.matchAll(/^\s*name: '(na_[a-z_]+)',/gm)].map((m) => m[1]);
+  return [...src.matchAll(/^\s*name: '(na_[a-z0-9_]+)',/gm)].map((m) => m[1]);
 }
 
-test('tools/defs.ts：工具数 41 且名称唯一', () => {
+test('tools/defs.ts：工具数 42 且名称唯一', () => {
   const names = toolNames();
-  assert.equal(names.length, 41, '工具数变了 —— 若有意增删，请同步更新 BASELINE_SEQ_SHA');
+  assert.equal(names.length, 42, '工具数变了 —— 若有意增删，请同步更新 BASELINE_SEQ_SHA');
   assert.equal(new Set(names).size, names.length, '存在重复工具名（MCP 客户端会不认）');
+  // v2.1.0 新增 na_audit_l2（L2 系统级审计）必须紧随 na_audit —— 语义相邻才便于模型选用
+  assert.equal(names[names.indexOf('na_audit') + 1], 'na_audit_l2', 'na_audit_l2 应紧跟 na_audit');
 });
 
 test('tools/defs.ts：工具名序列与顺序未漂移（顺序即对外呈现顺序）', () => {

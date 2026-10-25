@@ -227,6 +227,8 @@ export type AuditType =
   | "net.change"
   | "net.deny"
   | "agent.update"
+  // v2.1.0：L2 系统级审计事件（Windows Security 日志归一化副本）
+  | "agent.l2"
   | "session.idle_close"
   // v2.0.3：被拒请求统一留痕（U-01）+ 进程级兜底错误
   | "request.rejected"
@@ -243,6 +245,10 @@ export interface AuditEntry {
   error?: string | null;
   /** 参数摘要（sha256 前缀）——默认只记摘要，不记内容 */
   args_digest?: string;
+  /** v2.1.0（A-P0-4）：参数序列化总字节数；与 args_truncated 同时出现表示摘要只覆盖前 64KB */
+  args_bytes?: number;
+  /** v2.1.0（A-P0-4）：摘要是否为截断哈希（序列化超过 64KB 时只哈希前 64KB） */
+  args_truncated?: boolean;
   /** 参数预览（仅 `log_args:true` 时记录，键含敏感词自动脱敏） */
   args_preview?: string;
   reason?: string;
@@ -271,6 +277,38 @@ export interface AuditVerifyResult {
   /** 无链字段的历史条目数（跳过校验） */
   legacy?: number;
   /** 是**对象**而非数字 */
+  broken_at?: AuditBrokenAt | null;
+}
+
+// ---------------------------------------------------------------------------
+// L2 系统级审计（system.audit.l2，仅 Windows）—— 契约来源：manifest system.ts
+// AuditL2 returns_schema（四种 action 的顶层属性并集；未出现的属性即本次不返回）
+// ---------------------------------------------------------------------------
+
+/** L2 策略状态 / 采集 / 启用 / 校验的返回（按 action 只出现对应字段）。 */
+export interface AuditL2Result {
+  // status
+  platform?: string;
+  supported?: boolean;
+  auditpol?: string;
+  legacy_policy_disabled?: boolean;
+  cmdline_logging?: boolean;
+  sysmon_installed?: boolean;
+  file?: string;
+  file_exists?: boolean;
+  note?: string;
+  // enable
+  enabled?: boolean;
+  policies?: string[];
+  hint?: string;
+  // collect
+  collected?: number;
+  written?: number;
+  since?: number;
+  limit?: number;
+  // verify
+  ok?: boolean;
+  checked?: number;
   broken_at?: AuditBrokenAt | null;
 }
 
