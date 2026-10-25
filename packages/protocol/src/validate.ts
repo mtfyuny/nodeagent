@@ -66,7 +66,13 @@ export function validate(value: unknown, schema: JsonSchema, path = '$'): string
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(value)) {
-        if (!(key in schema.properties)) {
+        // ⚠️ A-P0-1（2026-10-25）：必须用 **own-property** 判断，不能用 `key in schema.properties`。
+        //    `in` 沿原型链查找，而 `schema.properties` 是普通对象字面量（继承 Object.prototype）——
+        //    调用方传 `{"constructor":1}` / `{"toString":1}` / `{"valueOf":1}` 时
+        //    `key in properties` 为 true → **不判 additional property** → 校验放行（fail-open）。
+        //    与 server.ts B-03（`client_id:"constructor"` 沿原型链取到函数当密钥）是
+        //    同一错误模式在不同文件复发；此处修的是「守卫方向」的失效。
+        if (!Object.prototype.hasOwnProperty.call(schema.properties, key)) {
           errors.push(`${path}.${key}: additional property not allowed`);
         }
       }
