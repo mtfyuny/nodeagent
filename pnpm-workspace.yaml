@@ -3,3 +3,16 @@ packages:
   - 'apps/*'
 allowBuilds:
   esbuild: true
+
+# 依赖漏洞门禁（Quality Gate 的 pnpm audit --audit-level=high）用的显式覆盖。
+#
+# 为什么必须钉：`@modelcontextprotocol/sdk` 的传递依赖落后于安全版本，
+# 审计会稳定报 3 个 high（zod <4.6.6、body-parser <2.4.0），而它们都不由
+# 本仓直接控制 —— 不覆盖就永远是红门禁（等于没有门禁）。
+# 均为同 major 的 patch 级抬升，语义风险低；升级 SDK 时若已自带修复版，可移除。
+#
+# ⚠️ pnpm 12 起 `package.json` 的 `pnpm` 字段不再被读取（设置迁移到本文件），
+#    写在那里会被静默忽略 —— 与「一直红所以等于没有」是同一类失败形态。
+overrides:
+  zod: ^4.6.6
+  body-parser: ^2.4.0
