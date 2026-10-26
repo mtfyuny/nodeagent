@@ -7,7 +7,29 @@
 
 ## [未发布]
 
-> 本段为 **v2.1.0** 定稿段（版本统一见 `efe4744`）：selfupdate 代理出网、LKG 内容指针、
+### 修复 —— 发版脚本在版本号已钉在树中时卡死（`451d44a`）
+
+`scripts/release.mjs` 无条件执行 `git commit`。当版本号已经作为 `chore(release)`
+提交进树（v2.1.0 的实际流程）时，`git add -A` 后暂存区为空，`git commit` 以
+`nothing to commit` 非零退出，整个发版停在最后一步，且报错来自 git 而非发布逻辑
+（极易误判为工作区问题）。改为：暂存区为空则跳过 commit，标签与 Release 照常创建。
+
+### 安全 —— 依赖漏洞清零（`pnpm audit --audit-level=high` 由 3 high → 0）
+
+Quality Gate 的「依赖漏洞扫描（SCA）」在 `451d44a` 上为红，全部来自
+`@modelcontextprotocol/sdk` 的传递依赖与本仓 devDependency：
+
+- `zod <4.6.6`（GHSA-mrhx-c7xc-m3w5）→ 根 `pnpm-workspace.yaml` 加 overrides `^4.6.6`；
+- `body-parser <2.4.0`（GHSA-27r3-jxmh-p828）→ overrides `^2.4.0`；
+- `vite <8.3.3`（GHSA-587h-7wmj-h5pm）→ 控制台 devDependency `^8.3.5`。
+
+⚠️ pnpm 12 起 `package.json` 的 `pnpm` 字段不再被读取（设置迁移到
+`pnpm-workspace.yaml`）—— 写在那里会被**静默忽略**，与「一直红所以等于没有」
+是同一类失败形态，故覆盖项写在 workspace 文件里并注明原因。
+
+## [2.1.0] - 2026-10-26
+
+> 本段为 **v2.1.0** 定稿段（版本统一见 `a75c5c9`）：selfupdate 代理出网、LKG 内容指针、
 > 三个架构审查 P0 修复、L2 三端暴露，以及 rollback / 看门狗 / na-gui 清理 / 收口。
 
 ### 新增 —— 控制端 `nodeagent rollback`：从 LKG 回滚被控端（ARCH T03 / PRD P0-2）
