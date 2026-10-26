@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import {
   backupNameRegex,
   hashMatches,
+  hashMatchesEither,
   hashRemoteFile,
   pickBackupByHash,
   planRollback,
@@ -176,6 +177,25 @@ test('hashMatches：空值与仅前缀长于全长都不算命中', () => {
   assert.equal(hashMatches('', lkgHash12), false);
   assert.equal(hashMatches(lkgHashFull, ''), false);
   assert.equal(hashMatches(lkgHash12, lkgHashFull), false, '12 位不得反向匹配 64 位');
+});
+
+test('hashMatchesEither：校验方向必须容忍 12 位与 64 位两种口径', () => {
+  // 缺陷单背景（QA 路由 P0）：写后校验与重启复核是「拿实测值比期望值」，
+  // 期望值可能是老记录的 12 位或新记录的 64 位。严格 === 会让其中一种口径必败：
+  //   · 12 位期望 ↔ 64 位实测 → 老记录回滚永远报「写后校验失败」并还原（回滚失效）
+  //   · 64 位期望 ↔ 12 位实测 → 新记录回滚成功后被误报「未复核到回滚版本」（退出码 1）
+  assert.equal(hashMatchesEither(lkgHashFull, lkgHash12), true, '64 位实测 vs 12 位期望 → 命中（老 LKG 路径）');
+  assert.equal(hashMatchesEither(lkgHash12, lkgHashFull), true, '12 位实测 vs 64 位期望 → 命中（重启复核路径）');
+  assert.equal(hashMatchesEither(lkgHashFull, lkgHashFull), true, '全量相等 → 命中');
+  assert.equal(
+    hashMatchesEither(lkgHash12, 'deadbeef1234'),
+    false,
+    '前缀不同 → 不命中（不能因为长度不同就放行）',
+  );
+  assert.equal(hashMatchesEither('', lkgHash12), false);
+  assert.equal(hashMatchesEither(lkgHashFull, ''), false);
+  // 与挑源方向的分工：pickBackupByHash 仍用单向 hashMatches，hash_full 在手不许前缀糊弄
+  assert.equal(pickBackupByHash([{ path: '/x.bak', hash: lkgHash12, mtime: 1 }], lkgHashFull), null);
 });
 
 test('路径纯函数：Windows 反斜杠与正则元字符都不破坏 basename/正则', () => {

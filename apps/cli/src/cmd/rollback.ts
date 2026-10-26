@@ -164,6 +164,25 @@ export function hashMatches(got: string, want: string): boolean {
 }
 
 /**
+ * 双向前缀匹配：短的一方是长的一方的前缀即算命中。
+ *
+ * 为什么需要它（v2.1.0 QA 缺陷单）：指纹有两个口径同时在场 ——
+ *   · `build.hash` / 老 LKG 的 `hash` 是 **12 位**前缀；
+ *   · `hash_full` / 流式 sha256 结果是 **64 位**全量。
+ * 写后校验与重启复核是「拿 64 位实测值去比期望值」，而期望值可能是 12 位（老
+ * 记录）或 64 位（新记录）。用严格 === 会让其中一种口径必然失败：
+ *   · 12 位期望 ↔ 64 位实测 → 老记录回滚永远走「写后校验失败」；
+ *   · 64 位期望 ↔ 12 位实测 → 新记录回滚成功后被误报复核失败（退出码 1）。
+ * 因此校验方向必须容忍两种口径，而「挑回滚源」方向仍用单向 hashMatches
+ * （hash_full 在手时不许前缀糊弄，见 tests/unit/qa-v210-supplement.test.mjs C⑥）。
+ */
+export function hashMatchesEither(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.length < b.length ? b.startsWith(a) : a.startsWith(b);
+}
+
+/**
  * 回滚计划（纯函数）：决定 action 与期望指纹。
  *
  * - `no-lkg`：无 LKG 记录且未指定 --backup → 前提不满足
@@ -459,7 +478,7 @@ export async function runRollback(
   try {
     const written = await copyRemoteFile(client, source.path, plan.scriptPath);
     const back = await hashRemoteFile(client, plan.scriptPath);
-    if (back.hash !== written.hash || back.hash !== expectHash) {
+    if (back.hash !== written.hash || !hashMatchesEither(back.hash, expectHash)) {
       say('✗ 写后校验失败，正在用回滚源还原…');
       await copyRemoteFile(client, source.path, plan.scriptPath);
       return {
@@ -516,7 +535,7 @@ export async function restartAndVerify(expectHash: string): Promise<boolean> {
     const p = await probeOnce();
     if (!p.ok) continue;
     lastSeen = p.buildHash ?? 'unknown';
-    if (p.buildHash === expectHash) {
+    if (hashMatchesEither(p.buildHash ?? '', expectHash)) {
       console.log(`✓ 回滚完成并复核通过：指纹 ${p.buildHash}，PID ${p.pid ?? '?'}，能力 ${p.caps} 项`);
       return true;
     }
