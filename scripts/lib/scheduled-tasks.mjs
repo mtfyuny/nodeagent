@@ -19,6 +19,26 @@
 export const TASK_WHITELIST = ['nodeagent', 'na-gui', 'nodeagent-console'];
 
 /**
+ * 自重启任务前缀 —— `system.agent.restart` 每次重启都注册
+ * `nodeagent-selfrestart-<毫秒时间戳>`（动作是「杀旧 PID → 前台拉起新进程」）。
+ *
+ * 2026-10-27 真机发现：这类任务不在上面的白名单里，于是**卸载时漏删**——
+ * 留下的任务会继续尝试拉起已被删除的 agent.mjs，形成每次登录都失败一次的僵尸。
+ * 但它也不能被当成垃圾随手清：**正在 Running 的那一个往往就是当前 agent 的
+ * 父任务**（删除会连带杀掉 agent）。故只把它纳入「卸载清理」的判定集合，
+ * 由调用方在「已经停掉 agent」之后使用。
+ */
+export const SELF_RESTART_PREFIX = 'nodeagent-selfrestart-';
+
+/** `nodeagent-selfrestart-<纯数字>` —— 严格到毫秒时间戳形态，不接受任何通配。 */
+const SELF_RESTART_RE = /^nodeagent-selfrestart-\d{6,}$/;
+
+/** 是否是本框架的自重启任务（严格命名空间，非模糊匹配）。 */
+export function isSelfRestartTask(name) {
+  return typeof name === 'string' && SELF_RESTART_RE.test(name);
+}
+
+/**
  * 计划删除名单：白名单内**且实际存在**的任务，按白名单固定顺序返回。
  *
  * 纯函数：查询结果由调用方注入（PowerShell 侧 Get-ScheduledTask），
@@ -36,6 +56,12 @@ export function planTaskCleanup(existing) {
   const out = [];
   for (const name of TASK_WHITELIST) {
     if (present.has(name)) out.push(name);
+  }
+  // 自重启任务：仅接受严格命名空间（`nodeagent-selfrestart-<数字>`），
+  // 按名字排序保证输出稳定；与白名单重名时去重（实际不会发生，防御性）。
+  const selfRestart = [...present].filter(isSelfRestartTask).sort();
+  for (const name of selfRestart) {
+    if (!out.includes(name)) out.push(name);
   }
   return out;
 }

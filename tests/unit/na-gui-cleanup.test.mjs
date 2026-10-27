@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TASK_WHITELIST, planTaskCleanup } from '../../scripts/lib/scheduled-tasks.mjs';
+import { TASK_WHITELIST, isSelfRestartTask, planTaskCleanup } from '../../scripts/lib/scheduled-tasks.mjs';
 
 /**
  * na-gui 陈旧计划任务清理（ARCH B-P1-6 / T05）。
@@ -99,4 +99,37 @@ test('control.cmd 菜单暴露 cleanup 入口（纯 ASCII + CRLF 由 ps1-encodin
   const cmd = readFileSync(join(root, 'scripts/control.cmd'), 'utf8');
   assert.match(cmd, /call :RUN cleanup/, 'control.cmd 菜单必须有 cleanup 项转发');
   assert.match(cmd, /8\)\s*Cleanup stale tasks/, 'control.cmd 菜单应展示 cleanup 项');
+});
+
+// ===========================================================================
+// 自重启任务（2026-10-27 真机发现：卸载漏删 → 僵尸任务反复拉起已删文件）
+// ===========================================================================
+
+test('isSelfRestartTask：只认严格命名空间 nodeagent-selfrestart-<数字>', () => {
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-1793077118968'), true);
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-123456'), true, '6 位时间戳级仍算');
+  // 以下都不是我们注册的名字，绝不能被当成自重启任务
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-'), false, '没有数字');
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-abc123'), false, '非纯数字');
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-123'), false, '位数过短（非时间戳形态）');
+  assert.equal(isSelfRestartTask('mynodeagent-selfrestart-123456'), false, '前缀必须从头匹配');
+  assert.equal(isSelfRestartTask('nodeagent-selfrestart-123456-extra'), false, '不得带额外后缀');
+  assert.equal(isSelfRestartTask(''), false);
+  assert.equal(isSelfRestartTask(null), false);
+});
+
+test('planTaskCleanup：白名单外的自重启任务纳入清理，且仍然只增不误删', () => {
+  const plan = planTaskCleanup([
+    'nodeagent',
+    'nodeagent-selfrestart-1793077118968',
+    'nodeagent-selfrestart-1793077118999',
+    'Adobe Acrobat Update Task', // 用户/第三方任务，绝不能碰
+    'OneDrive Standalone Update',
+    'nodeagent-selfrestart-notatask',
+  ]);
+  assert.deepEqual(plan, [
+    'nodeagent',
+    'nodeagent-selfrestart-1793077118968',
+    'nodeagent-selfrestart-1793077118999',
+  ], '白名单先出、自重启按名字排序，第三方任务一律不出现');
 });
