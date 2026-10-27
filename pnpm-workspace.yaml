@@ -16,3 +16,8 @@ allowBuilds:
 overrides:
   zod: ^4.6.6
   body-parser: ^2.4.0
+  # 2026-10-27：MCP SDK 传递链的剩余中低危，一并抬到修复版（同 major）。
+  # 对应 dependabot #3/#6/#7，覆盖后那三个 PR 已无增量，随同一提交关停。
+  hono: ^4.13.14
+  ip-address: ^10.7.5
+  fast-uri: ^3.1.9
