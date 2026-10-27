@@ -31,6 +31,31 @@
  */
 export const STARTUP_GRACE_MS = 30_000;
 
+/**
+ * 看门狗日志轮换阈值（字节）：超过即滚存一份。
+ *
+ * 为什么需要：日志是 `appendFileSync` 无界追加的 —— 每次启动失败/恢复各写一行，
+ * 长期运行（尤其「坏版本 + supervisor 反复重启」）会把磁盘写满，而看门狗自己
+ * 就常驻在这台机器上，磁盘满会连带把 agent 的审计写入一起拖死。
+ * 1MB × 4 份（当前 + 3 份历史）≈ 4MB 上限，对排障足够（最近几百次启动）。
+ */
+export const LOG_MAX_BYTES = 1_048_576;
+
+/** 保留的历史份数（`.1` 最新 … `.N` 最旧）。 */
+export const LOG_KEEP = 3;
+
+/** 是否需要轮换（纯函数）：严格大于阈值才轮换，避免恰好等于阈值时抖动着反复滚。 */
+export function shouldRotate(sizeBytes, maxBytes = LOG_MAX_BYTES) {
+  return Number.isFinite(sizeBytes) && sizeBytes > maxBytes;
+}
+
+/** 轮换目标文件名（从新到旧）：`<log>.1` … `<log>.N`。 */
+export function rotationTargets(logPath, keep = LOG_KEEP) {
+  const out = [];
+  for (let i = 1; i <= keep; i += 1) out.push(`${logPath}.${i}`);
+  return out;
+}
+
 /** 全新状态（文件缺失时的起点）。 */
 export function initialState(nowIso = '') {
   return { failures: 0, updated_at: nowIso };

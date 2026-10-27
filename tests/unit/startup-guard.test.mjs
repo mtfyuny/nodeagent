@@ -14,6 +14,8 @@ import {
   nextFailures,
   planRestore,
   readState,
+  rotationTargets,
+  shouldRotate,
   zeroFailures,
 } from '../../scripts/lib/startup-guard-core.mjs';
 import {
@@ -445,5 +447,58 @@ test('场景：崩溃三次后第四次守卫执行恢复并归零计数', () =>
   // 恢复日志已在盘上
   appendGuardLog(dataDir, { action: 'restore', restored: true, backup: r.backup });
   assert.ok(readFileSync(join(dataDir, 'logs', 'startup-guard.log'), 'utf8').includes('restore'));
+  rmSync(root, { recursive: true, force: true });
+});
+
+// ===========================================================================
+// 日志轮换：看门狗常驻被控端，日志无界增长会把磁盘写满
+// ===========================================================================
+
+test('shouldRotate：严格大于阈值才轮换（恰好等于不滚）', () => {
+  assert.equal(shouldRotate(0), false);
+  assert.equal(shouldRotate(1024, 1024), false, '恰好等于阈值不轮换，避免边界抖动');
+  assert.equal(shouldRotate(1025, 1024), true);
+  assert.equal(shouldRotate(Number.NaN, 1024), false, 'NaN（stat 失败）不得触发轮换');
+});
+
+test('rotationTargets：从新到旧的 .1 … .N 命名', () => {
+  assert.deepEqual(rotationTargets('/x/startup-guard.log', 3), [
+    '/x/startup-guard.log.1',
+    '/x/startup-guard.log.2',
+    '/x/startup-guard.log.3',
+  ]);
+});
+
+test('appendGuardLog：超阈值滚存，最旧一份被丢弃，当前日志重新开始', () => {
+  const root = mkdtempSync(join(tmpdir(), 'na-guard-rotate-'));
+  const dataDir = join(root, 'data');
+  const logPath = join(dataDir, 'logs', 'startup-guard.log');
+  mkdirSync(join(dataDir, 'logs'), { recursive: true }); // 先造出超阈值的大文件，再交给 appendGuardLog 轮换
+  const maxBytes = 200;
+
+  // 三次超阈值写入 → .1 / .2 / .3 依次生成，且每次都留下一条记录
+  for (let i = 1; i <= 3; i += 1) {
+    writeFileSync(logPath, `${'x'.repeat(maxBytes + 10)}\n`);
+    appendGuardLog(dataDir, { action: 'probe', i }, { maxBytes, keep: 3 });
+  }
+  assert.ok(existsSync(`${logPath}.1`), '应生成 .1');
+  assert.ok(existsSync(`${logPath}.2`), '应生成 .2');
+  assert.ok(existsSync(`${logPath}.3`), '应生成 .3');
+
+  // 第四次：.3 被丢弃，.2→.3、.1→.2、当前→.1
+  writeFileSync(logPath, `${'y'.repeat(maxBytes + 10)}\n`);
+  appendGuardLog(dataDir, { action: 'probe', i: 4 }, { maxBytes, keep: 3 });
+  assert.ok(existsSync(`${logPath}.3`), '仍只有 3 份历史');
+  assert.ok(!existsSync(`${logPath}.4`), '不得无限增长出 .4');
+
+  // 当前日志只剩本次一行（可解析 JSON）
+  const lines = readFileSync(logPath, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 1);
+  assert.equal(JSON.parse(lines[0]).i, 4);
+
+  // 未超阈值时只追加，不轮换
+  appendGuardLog(dataDir, { action: 'small' }, { maxBytes, keep: 3 });
+  assert.equal(readFileSync(logPath, 'utf8').trim().split('\n').length, 2);
+
   rmSync(root, { recursive: true, force: true });
 });

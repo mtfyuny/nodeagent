@@ -33,7 +33,8 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import {
-  closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync,
+  closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync,
+  unlinkSync, writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import net from 'node:net';
@@ -46,6 +47,8 @@ import {
   initialState,
   planRestore,
   readState,
+  rotationTargets,
+  shouldRotate,
   zeroFailures,
 } from './lib/startup-guard-core.mjs';
 
@@ -81,12 +84,32 @@ export function writeState(dataDir, state) {
   }
 }
 
-/** 追加一行 JSONL 日志：<data-dir>/logs/startup-guard.log（失败静默——日志不拦路）。 */
-export function appendGuardLog(dataDir, obj) {
+/**
+ * 追加一行 JSONL 日志：<data-dir>/logs/startup-guard.log（失败静默——日志不拦路）。
+ *
+ * 超过 LOG_MAX_BYTES 时滚存：`.log.1`（次新）… `.log.N`（最旧），`N = LOG_KEEP`。
+ * 轮换本身也**失败静默**：日志出问题绝不能反过来拦住被控端启动。
+ */
+export function appendGuardLog(dataDir, obj, opts = {}) {
   try {
     mkdirSync(join(dataDir, 'logs'), { recursive: true });
+    const logPath = join(dataDir, 'logs', 'startup-guard.log');
+    try {
+      const size = existsSync(logPath) ? statSync(logPath).size : 0;
+      if (shouldRotate(size, opts.maxBytes)) {
+        const targets = rotationTargets(logPath, opts.keep);
+        const oldest = targets[targets.length - 1];
+        if (existsSync(oldest)) unlinkSync(oldest);
+        for (let i = targets.length - 1; i > 0; i -= 1) {
+          if (existsSync(targets[i - 1])) renameSync(targets[i - 1], targets[i]);
+        }
+        renameSync(logPath, targets[0]);
+      }
+    } catch {
+      /* 轮换失败不影响写入 */
+    }
     const line = `${JSON.stringify({ ts: new Date().toISOString(), ...obj })}\n`;
-    writeFileSync(join(dataDir, 'logs', 'startup-guard.log'), line, { flag: 'a' });
+    writeFileSync(logPath, line, { flag: 'a' });
   } catch {
     /* 日志失败不影响启动 */
   }
