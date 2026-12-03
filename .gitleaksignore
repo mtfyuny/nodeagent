@@ -19,7 +19,7 @@
 # ## 若日后有人在此文件里追加指纹
 # 必须先做同样的核对：确认该值不是真实凭据。**这个文件不是「让 CI 变绿」的开关。**
 #
-0d59d6032b96c42f9eda380c4b6c2e95d253f856:tests/e2e/run.mjs:generic-api-key:906
-f4c605cc6d26e85c81b50e10da3a466f755d8221:tests/unit/hmac.test.mjs:generic-api-key:6
-4ff1b4fd9021755d7ed060da5baadc5618dcbc3d:tests/e2e/run.mjs:generic-api-key:30
-77c024703abf5ac07e63f73c551f623539ff0856:tests/e2e/run.mjs:generic-api-key:21
+55656b0c849a7dce9222b96717a74375053d5043:tests/e2e/run.mjs:generic-api-key:906
+c028b7fc2c193ebe44cd4846e33d8dbca6189f48:tests/unit/hmac.test.mjs:generic-api-key:6
+5cf681281eb5ea741ec800afbcb80c3bcf245a31:tests/e2e/run.mjs:generic-api-key:30
+e8c31bc84dc5aea072e85f5436c9bc4ceb633f80:tests/e2e/run.mjs:generic-api-key:21
