@@ -257,8 +257,16 @@ async function tick(rec: MonitorRecord): Promise<void> {
     rec.lastError = err instanceof Error ? err.message : String(err);
     // 采样失败也记一行（"查不到"本身也是信息），但不无限刷盘
     if (rec.samples < MAX_SAMPLES_PER_FILE) {
-      appendFileSync(rec.file, `${JSON.stringify({ ts: Date.now(), error: rec.lastError })}\n`, 'utf8');
-      rec.samples += 1;
+      // ⚠️ 这条写入在 catch 里 —— 它自己再抛（磁盘满 ENOSPC、文件被改权限、目录被删）
+      //    就会从 tick 逸出成 unhandledRejection。agent 有全局兜底不会崩，
+      //    但每 tick 都写一条 `agent.error` 审计，噪声会盖掉真正的故障信号。
+      //    采样失败已由 rec.lastError 保留，写日志这步失败只需静默。
+      try {
+        appendFileSync(rec.file, `${JSON.stringify({ ts: Date.now(), error: rec.lastError })}\n`, 'utf8');
+        rec.samples += 1;
+      } catch {
+        /* 落盘失败：lastError 已记录，不影响后续 tick 重试 */
+      }
     }
   }
 }
