@@ -61,7 +61,12 @@ jobs:
       - name: 安装 pnpm 与依赖（sidecar 需 @nodeagent/client）
         uses: pnpm/action-setup@v4
         with:
-          version: 9
+          # ⚠️ 必须是 12，不能降到 9：
+          #    本仓的依赖覆盖（含 CVE 修复的 overrides）写在 pnpm-workspace.yaml，
+          #    而 pnpm 9 **不读**该文件的 overrides 段（实测生成的 lockfile overrides 为空），
+          #    于是 `--frozen-lockfile` 会因「配置与 lockfile 不匹配」直接失败。
+          #    与本仓库其他工作流（quality-gate / console-windows / windows-e2e）保持一致。
+          version: 12
       - run: pnpm install --frozen-lockfile
 
       # ⚠️ 顺序有依赖：prepare:node 现在**还要 esbuild 打包被控端**（控制台随包分发
