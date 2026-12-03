@@ -291,7 +291,7 @@ fi
 cat > "$UNIT_PATH" <<UNIT
 [Unit]
 Description=nodeagent 被控端（跨机 AI 接管）
-Documentation=https://github.com/mtfyuny/nodeagent
+Documentation=https://www.gitea.to.mtfyun.cn/mtfyun/nodeagent
 After=network-online.target
 Wants=network-online.target
 

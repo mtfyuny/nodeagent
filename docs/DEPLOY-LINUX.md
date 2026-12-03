@@ -17,7 +17,7 @@ Linux 端未实现 —— 调用会明确返回 `E_UNSUPPORTED_PLATFORM`，不�
 
 ```bash
 # ① 把仓库放到 NAS 上（任选其一）
-#    - git clone https://github.com/mtfyuny/nodeagent.git
+#    - git clone https://www.gitea.to.mtfyun.cn/mtfyun/nodeagent.git
 #    - 或从控制端 scp 整个目录过去
 
 # ② 生成被控端载荷（在**控制端**或任意有 Node 22+ 的机器上执行一次）

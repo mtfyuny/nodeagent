@@ -260,7 +260,7 @@ const methods = {
   async check_update(params) {
     const consoleVersion = String(params?.console_version ?? '0.0.0');
     const url = String(
-      params?.url ?? 'https://github.com/mtfyuny/nodeagent/releases/latest/download/latest.json',
+      params?.url ?? 'https://www.gitea.to.mtfyun.cn/mtfyun/nodeagent/releases/latest/download/latest.json',
     );
     const timeoutMs = clampTimeoutMs(params?.timeout_ms, 120_000);
 
@@ -302,7 +302,7 @@ const methods = {
         sha256: agent.sha256 ?? null,
         bytes: agent.bytes ?? null,
       },
-      release_url: `https://github.com/mtfyuny/nodeagent/releases/tag/v${latest}`,
+      release_url: `https://www.gitea.to.mtfyun.cn/mtfyun/nodeagent/releases/tag/v${latest}`,
       source: url,
       // 让界面/日志能一眼看出这次是直连还是走了代理（真机复验与用户自查都需要）
       via_proxy: out.source,

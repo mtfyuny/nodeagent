@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// 自启项标识（macOS 的 launchd label / Windows 的计划任务名）。
-const LABEL: &str = "cn.mtfyuny.nodeagent-console";
+const LABEL: &str = "cn.nodeagent";
 
 /// 仅服务模式命令行参数（无窗口、直接进托盘并拉起被控端）。
 pub const AGENT_ONLY_FLAG: &str = "--agent-only";

@@ -2,7 +2,7 @@
 name = "nodeagent-console"
 version = "2.1.0"
 description = "nodeagent 桌面控制台（主控 + 被控一体，含本机服务托管）"
-authors = ["mtfyuny"]
+authors = ["nodeagent"]
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
