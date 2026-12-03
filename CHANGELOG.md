@@ -7,7 +7,7 @@
 
 ## [未发布]
 
-### 修复 —— 发版脚本在版本号已钉在树中时卡死（`451d44a`）
+### 修复 —— 发版脚本在版本号已钉在树中时卡死（`617e451`）
 
 `scripts/release.mjs` 无条件执行 `git commit`。当版本号已经作为 `chore(release)`
 提交进树（v2.1.0 的实际流程）时，`git add -A` 后暂存区为空，`git commit` 以
@@ -16,7 +16,7 @@
 
 ### 安全 —— 依赖漏洞清零（`pnpm audit --audit-level=high` 由 3 high → 0）
 
-Quality Gate 的「依赖漏洞扫描（SCA）」在 `451d44a` 上为红，全部来自
+Quality Gate 的「依赖漏洞扫描（SCA）」在 `617e451` 上为红，全部来自
 `@modelcontextprotocol/sdk` 的传递依赖与本仓 devDependency：
 
 - `zod <4.6.6`（GHSA-mrhx-c7xc-m3w5）→ 根 `pnpm-workspace.yaml` 加 overrides `^4.6.6`；
@@ -62,7 +62,7 @@ Quality Gate 的「依赖漏洞扫描（SCA）」在 `451d44a` 上为红，全�
 
 ## [2.1.0] - 2026-10-26
 
-> 本段为 **v2.1.0** 定稿段（版本统一见 `a75c5c9`）：selfupdate 代理出网、LKG 内容指针、
+> 本段为 **v2.1.0** 定稿段（版本统一见 `737e2dc`）：selfupdate 代理出网、LKG 内容指针、
 > 三个架构审查 P0 修复、L2 三端暴露，以及 rollback / 看门狗 / na-gui 清理 / 收口。
 
 ### 新增 —— 控制端 `nodeagent rollback`：从 LKG 回滚被控端（ARCH T03 / PRD P0-2）
@@ -124,7 +124,7 @@ supervisor 链上（Windows 计划任务 / Linux systemd / macOS launchd 三端�
 - **README 数字刷新**：52 项能力 · 42 个 MCP 工具 · 467 项单元测试 ·
   50 项端到端用例 · 23 项 Rust 壳单测；补 `nodeagent rollback` 与看门狗段、
   `na_audit_l2` 工具表项；删「控制台安装包只作为 CI artifact」过期行
-  （`9f95560` 起已随 Release 发布）。
+  （`bfe4c94` 起已随 Release 发布）。
 - **数字守卫** `tests/unit/docs-numbers.test.mjs`：README 五个数字与可复现实测口径
   （manifest 条目 / defs.ts 工具 / node --test 实测 / e2e 源码 / Rust 属性）钉死，
   不一致即红 —— 「增能力不改 README」从此会红（注入故障实测验证）。
@@ -193,7 +193,7 @@ MCP 无工具（模型看不到）、控制台无入口无类型（用户点不�
   （`na_audit_l2` 会整个漏扫）；平台门控守卫原只扫 app.ts/system.ts 两种写法，
   audit-l2.ts 的裸 throw 扫不到 —— 已改用统一 `assertWindows` 并纳入扫描范围。
 
-### 新增 —— L2 系统级审计兜底（`7d781d1`，`docs/AUDIT-L2.md`）
+### 新增 —— L2 系统级审计兜底（`1f6f9e3`，`docs/AUDIT-L2.md`）
 
 L1 是 agent 自己记的，只看得见经过自己 RPC 的调用；攻击者**绕过 agent 直接操作机器、
 或把 agent 停掉**时 L1 全盲。L2 采集操作系统自己的审计事件，补的正是这块。
@@ -214,7 +214,7 @@ L1 是 agent 自己记的，只看得见经过自己 RPC 的调用；攻击者**
   不伪装成空结果。CLI 已有 `nodeagent audit l2` 入口；v2.1.0 起 MCP 与
   控制台亦暴露（见上方「L2 三端暴露」）。
 
-### 新增 —— 交付流水线规范落地（`2bf45fd`，`docs/DELIVERY-PIPELINE.md`）
+### 新增 —— 交付流水线规范落地（`70a7f83`，`docs/DELIVERY-PIPELINE.md`）
 
 将《代码审计 → 上线 完整交付方案》适配到 nodeagent。原方案面向 Web/容器服务，
 nodeagent 无服务端、无容器、无多环境 —— 照搬会产生「跑得很好但守不住任何东西」的
@@ -235,7 +235,7 @@ Prometheus → `system.metrics` + 发布后复核清单。
   三端 supervisor 已接入）；**运行期自动回滚仍刻意不做**（更新后健康检查失败即回滚
   无法归因、有回滚循环风险、失控 —— 决策权留给控制端，`nodeagent rollback`）。
 
-### 新增 —— Linux 被控端适配（`00992e5`，`docs/DEPLOY-LINUX.md`）
+### 新增 —— Linux 被控端适配（`18894be`，`docs/DEPLOY-LINUX.md`）
 
 面向「服务器型被控端」（命令/状态/文件/审计；无 GUI），实测环境 Debian 12。
 
@@ -250,7 +250,7 @@ Prometheus → `system.metrics` + 发布后复核清单。
 - `scripts/verify.mjs`：补 `E_UNSUPPORTED_PLATFORM → skip`（此前把「平台不支持」
   记成失败）。
 
-### 变更 —— 质量门禁与 CI 修复（`141f479` / `c7d596e` / `630ea7d` / `3680218`）
+### 变更 —— 质量门禁与 CI 修复（`0a75b8e` / `1412e72` / `140923f` / `f53eb28`）
 
 质量门禁曾**连续 8 次运行全部失败**（从引入起就没绿过）—— 一道长期红的门禁等于
 没有门禁。两处独立原因：
@@ -262,10 +262,10 @@ Prometheus → `system.metrics` + 发布后复核清单。
   （`dist/*.d.ts`）。CI 全新检出没有 dist → 集体 `TS2307: Cannot find module`，
   而本地因为 dist 还在看不出来（典型「本地绿 / CI 红」）→ typecheck 前先建 protocol。
   注入验证：移走 `packages/protocol/dist` 复现 TS2307 → 执行 build 步骤 → 零错误。
-- 精确忽略 4 处测试占位密钥误报（`630ea7d`）；typecheck 前改为**全量构建**
-  （只建 protocol 不够，`3680218`）。
+- 精确忽略 4 处测试占位密钥误报（`140923f`）；typecheck 前改为**全量构建**
+  （只建 protocol 不够，`f53eb28`）。
 
-### 新增 —— 控制台安装包接入 Release（`9f95560`）
+### 新增 —— 控制台安装包接入 Release（`bfe4c94`）
 
 `scripts/release.mjs` 此前只产出 agent / cli / mcp，`apps/console` 从来没接进去。
 后果很具体：控制台修复**只存在于 CI artifact**，而 artifact retention 是 7 天 ——
@@ -520,7 +520,7 @@ Prometheus → `system.metrics` + 发布后复核清单。
 ### 修复 —— 安全加固批次：18 条实机复现缺陷（**属被控端变更**）
 
 > 来源：一轮「静态审查 + 真机实测」的完整缺陷普查（报告 `bug-report-2026-10-13.html`）。
-> 基线 v2.0.2 / `ad90634` 上 `test:unit` **291/291** + `test:e2e` **30/30** **全绿** ——
+> 基线 v2.0.2 / `424b68f` 上 `test:unit` **291/291** + `test:e2e` **30/30** **全绿** ——
 > 也就是说 **18 条全部落在既有覆盖之外**。分级 **2×P0 / 5×P1 / 10×P2 / 1×P3**。
 
 #### P0-1 命令注入（`window.focus` 的 `title`）—— 而且它是**静默**的
@@ -653,7 +653,7 @@ e2e 新增的 ACL / 畸形报文用例有个必须记住的姿势：**每个场�
 
 ### 修复 —— 两条守卫在 Windows 上必红（平台差异：CRLF 与路径分隔符）
 
-CI 实证（run `38380306200`，提交 `73ed06f`）：`Windows 真机验证 → 单元测试` **319/321**，
+CI 实证（run `38380306200`，提交 `6caa0c7`）：`Windows 真机验证 → 单元测试` **319/321**，
 macOS 上同样两条却是绿的 —— 典型的「只在 Windows 暴露」。两条各有明确根因：
 
 **① `仓库内全部版本号互一致`：CRLF 把版本号读成 `undefined`**
@@ -686,7 +686,7 @@ macOS 上同样两条却是绿的 —— 典型的「只在 Windows 暴露」。
 
 > 附带发现（不构成缺陷，但值得记档）：控制台随包的 `agent.mjs` 与发布版 `agent.mjs`
 > **逐行一致、同报 2.0.3**，唯二差异是 esbuild 的模块相对路径串与内嵌 commit 常量
-> （随包 `73ed06f` / 发布版 `a1c51d6`）—— 源于两次构建的**基准目录不同**。
+> （随包 `6caa0c7` / 发布版 `0c9e04f`）—— 源于两次构建的**基准目录不同**。
 > 因此二者 **sha256 必然不同**，不能用发布清单的哈希去校验控制台播种出来的那份。
 
 ### 修复 —— 打包后 sidecar 因 Windows verbatim 路径秒退（真机症状：「sidecar 已退出（stdout 关闭），请重试」）

@@ -1,7 +1,7 @@
 # L2 系统级审计兜底（设计 + Windows 落地）
 
 > 本文是 `docs/DELIVERY-PIPELINE.md` 与 `docs/SECURITY.md` §4.8 的配套件。
-> 编写日期：2026-10-17。基线提交：`2bf45fd`。
+> 编写日期：2026-10-17。基线提交：`70a7f83`。
 
 ---
 
