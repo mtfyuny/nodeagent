@@ -116,6 +116,26 @@ test('README 端到端用例数与 e2e 源码实测一致', () => {
   assert.equal(readmeNumbers().e2e, e2e, `README e2e 数与 run.mjs+windows.mjs 不符（实测 ${e2e}）`);
 });
 
+test('README 命令速查行的单测/e2e 数字与总览行一致（防止同一文档两处数字各自腐烂）', () => {
+  // 背景：总览行被本文件的 readmeNumbers() 守住，但「开发」段的速查行曾长期
+  // 停留在 114/21，与总览的 483/50 并存 —— 一处绿一处烂，读者无从判断。
+  const quickUnit = /pnpm test:unit[^\n]*?（(\d+) 项/.exec(readme);
+  assert.ok(quickUnit, 'README 速查行缺少 test:unit 的数字注释');
+  assert.equal(
+    Number(quickUnit[1]),
+    readmeNumbers().unitTests,
+    'README 速查行单测数与总览行不一致',
+  );
+
+  const quickE2e = /pnpm test:e2e[^\n]*?（(\d+) 项/.exec(readme);
+  assert.ok(quickE2e, 'README 速查行缺少 test:e2e 的数字注释');
+  assert.equal(
+    Number(quickE2e[1]),
+    readmeNumbers().e2e,
+    'README 速查行 e2e 数与总览行不一致',
+  );
+});
+
 test('README Rust 壳单测数与 src-tauri 源码实测一致', () => {
   const rustDir = join(root, 'apps/console/src-tauri/src');
   let n = 0;
