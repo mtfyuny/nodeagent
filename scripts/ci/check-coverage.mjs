@@ -147,24 +147,47 @@ function mapSourceToArtifact(srcRel) {
 
 // ---------------- 变更文件 ----------------
 
+/**
+ * 返回变更文件及其状态（A=新增 / M=修改）。
+ *
+ * 为什么需要区分 A 和 M
+ * --------------------
+ * 存量文件允许「无覆盖数据」豁免（旧代码没测试，重构时不能一刀切卡死）。
+ * 但**新增文件**没有历史包袱：它从落盘那一刻起就该被测试碰到。
+ * 若新模块连一次 import 都没有，说明它从未被验证 —— 这恰恰是最该拦的场景。
+ */
 function changedFiles(base) {
   if (!base) return [];
-  const range = `${base}...HEAD`;
   let out = '';
-  try {
-    out = execFileSync('git', ['diff', '--name-only', range], { encoding: 'utf8' });
-  } catch {
+  const attempts = [
+    ['git', ['diff', '--name-status', `${base}...HEAD`]],
     // 基线不可达（例如浅克隆）→ 退化为与 HEAD~1 比对
+    ['git', ['diff', '--name-status', 'HEAD~1', 'HEAD']],
+  ];
+  for (const [cmd, args] of attempts) {
     try {
-      out = execFileSync('git', ['diff', '--name-only', 'HEAD~1', 'HEAD'], { encoding: 'utf8' });
+      out = execFileSync(cmd, args, { encoding: 'utf8' });
+      break;
     } catch {
-      return [];
+      // 试下一个退化路径
     }
   }
-  return out
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  if (!out) return [];
+
+  const files = new Map();
+  for (const line of out.split('\n')) {
+    const parts = line.trim().split(/\s+/);
+    if (!parts.length) continue;
+    // 重命名/复制形如 R100\told\tnew，取最后一个路径
+    const status = parts[0][0];
+    const path = parts[parts.length - 1];
+    if (status === 'D') continue;
+    if (!path) continue;
+    const prev = files.get(path);
+    // 同一文件既新增又修改时按新增算（更严格）
+    files.set(path, status === 'A' || prev === 'A' ? 'A' : 'M');
+  }
+  return [...files].map(([path, status]) => ({ path, status }));
 }
 
 // ---------------- 主流程 ----------------
@@ -197,18 +220,29 @@ let blocked = false;
 const noData = [];
 
 if (changed.length > 0) {
-  const candidates = new Map(); // artifactRel -> srcRel
-  for (const f of changed) {
-    if (!/^(apps|packages|scripts)\//.test(f)) continue;
-    if (/\.(md|json|ya?ml|txt)$/.test(f)) continue; // 文档/配置不参与
-    const art = mapSourceToArtifact(f);
-    candidates.set(art, f);
+  const candidates = new Map(); // artifactRel -> { src, isNew }
+  for (const { path, status } of changed) {
+    if (!/^(apps|packages|scripts)\//.test(path)) continue;
+    if (/\.(md|json|ya?ml|txt)$/.test(path)) continue; // 文档/配置不参与
+    const art = mapSourceToArtifact(path);
+    const prev = candidates.get(art);
+    candidates.set(art, {
+      src: path,
+      isNew: status === 'A' || (prev?.isNew ?? false),
+    });
   }
 
   const rows = [];
-  for (const [art, src] of candidates) {
+  for (const [art, { src, isNew }] of candidates) {
     const v = cov.get(art);
     if (!v) {
+      // 新增文件没有历史包袱：没有任何单测 import 过它 = 从未被验证 → 阻断。
+      // 存量文件仍走豁免，避免「重构旧代码必须先补测试」的死锁。
+      if (isNew) {
+        console.error(`\n✗ 新增文件无覆盖数据: ${src}`);
+        console.error('   新模块必须至少被一条单测 import（映射后应在 lcov 中出现）');
+        blocked = true;
+      }
       noData.push(src);
       continue;
     }
@@ -227,8 +261,16 @@ if (changed.length > 0) {
   }
 
   if (noData.length > 0) {
-    console.log(`\n无覆盖数据的变更文件（不阻断，供人工判断）:`);
-    for (const f of noData) console.log(`  - ${f}`);
+    const newFiles = new Set(
+      [...candidates]
+        .filter(([, v]) => v.isNew && !cov.has(mapSourceToArtifact(v.src)))
+        .map(([, v]) => v.src),
+    );
+    console.log(`\n无覆盖数据的变更文件:`);
+    for (const f of noData) {
+      const tag = newFiles.has(f) ? '新增 · 阻断' : '存量 · 豁免';
+      console.log(`  [${tag}] ${f}`);
+    }
   }
 } else {
   console.log('\n（未提供 --base，跳过变更文件判定）');
