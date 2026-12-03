@@ -18,6 +18,15 @@ overrides:
   body-parser: ^2.4.0
   # 2026-10-27：MCP SDK 传递链的剩余中低危，一并抬到修复版（同 major）。
   # 对应 dependabot #3/#6/#7，覆盖后那三个 PR 已无增量，随同一提交关停。
-  hono: ^4.13.14
+  # 2026-12-03：官方 registry 复扫爆出 11 个新 CVE（旧 lockfile 钉在修复版之前），
+  # 全部为同 major 的 patch/minor 抬升：
+  #   cross-spawn <7.1.0 (critical, Windows 批处理命令注入)
+  #   ws <8.23.0 (high, pong 洪水内存耗尽)
+  #   @hono/node-server <2.1.6 / hono <4.13.16 / qs <6.16.1
+  cross-spawn: ^7.1.0
+  ws: ^8.23.0
+  hono: ^4.13.16
+  '@hono/node-server': ^2.1.6
+  qs: ^6.16.1
   ip-address: ^10.7.5
   fast-uri: ^3.1.9
