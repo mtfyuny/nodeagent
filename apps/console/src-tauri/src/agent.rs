@@ -563,13 +563,16 @@ impl AgentManager {
             //   - 占用者确实是 nodeagent 被控端（命令行含 agent.mjs）→ **复用**：
             //     记 PID、置 RUNNING，`external=true`（无 Child 句柄，停止走 taskkill）
             //   - 否则（用户自己的服务 / 别的应用）→ 仍然报错，绝不误接管
-            if let Some(pid) = {
-                // 先取占用者 PID，再**异步**确认它是不是自家被控端（带 3s 超时）
-                match port_owner_pid(port) {
-                    Some(p) if looks_like_agent(p).await => Some(p),
-                    _ => None,
-                }
-            } {
+            // 先取占用者 PID，再**异步**确认它是不是自家被控端（带 3s 超时）。
+            // 先落到局部变量而非直接写进 `if let` 的 scrutinee：
+            // Rust 1.100 起 clippy 的 `block_scrutinee`（在 `-D warnings` 下即失败）
+            // 会指出块里临时值的 drop 时机在 edition 2021/2024 之间不一致；
+            // 显式绑定同时让这个时序与版本无关。
+            let adopted_pid = match port_owner_pid(port) {
+                Some(p) if looks_like_agent(p).await => Some(p),
+                _ => None,
+            };
+            if let Some(pid) = adopted_pid {
                 {
                     let mut inner = self.inner.lock().await;
                     inner.child = None;
