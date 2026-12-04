@@ -1323,6 +1323,66 @@ async function testMetricsAndAudit() {
 }
 
 /**
+ * v20 croc 旁路数据面契约（2026-12-04）。
+ * 不真跑 croc（CI 无 relay/二进制）——用**不存在的 croc_path**：
+ *   - 协议层 schema 校验（code 长度 / transport enum）必须在 invoke 前拦下（reject -32602）
+ *   - 能力层 spawn 失败走信封 status='failed'（E_EXECUTION_FAILED），不得打死被控端
+ *   - 失败后 agent 仍可服务其他能力（崩溃链回归）
+ */
+async function testTransferContract() {
+  const port = 18802;
+  const child = startAgentOn(port, {
+    transfer: {
+      enabled: true,
+      croc_path: join(tmpdir(), 'nodeagent-no-such-croc-binary'),
+      relays: ['127.0.0.1:9009'],
+      pass: 'e2e-pass',
+    },
+  });
+  await waitReadyOn(port, 30_000, child);
+  const url = `ws://127.0.0.1:${port}`;
+  const c = new NodeAgentClient({ url, key: KEY, clientId: 'transfer_e2e' });
+  await c.connect();
+  try {
+    // 1. manifest 声明了 transfer.send/recv 且 returns_schema 完整
+    for (const cap of ['transfer.send', 'transfer.recv']) {
+      const meta = findCapability(cap);
+      assert.ok(meta, `${cap} 不在 manifest 清单中`);
+      assert.ok(meta.risk === 'high', `${cap} 风险等级应为 high`);
+      const fields = Object.keys(meta.returns_schema?.properties ?? {});
+      assert.ok(fields.includes('ok') && fields.includes('duration_ms'), `${cap} returns_schema 缺关键字段`);
+    }
+
+    // 2. 协议层 schema 校验：code 太短（minLength=16）→ reject -32602
+    await assert.rejects(
+      () => c.invoke('transfer.send', { code: 'short', path: '/tmp/x' }),
+      (err) => { assert.equal(err.code, -32602); return true; },
+    );
+    // 3. 协议层 enum 校验：transport=auto 被拒（PoC 证明 auto 会静默降级，必须禁用）
+    await assert.rejects(
+      () => c.invoke('transfer.send', { code: 'x'.repeat(48), path: '/tmp/x', transport: 'auto' }),
+      (err) => { assert.equal(err.code, -32602); return true; },
+    );
+
+    // 4. 能力层：源文件真实存在、relay 已配，但 croc 二进制不存在 → 信封 failed，不抛、不崩。
+    //    path 用 agent.json（必存在），确保走到 spawn 才失败，而非被 statSync 提前拦下。
+    const sys = await c.invoke('system.info', {});
+    const agentJson = join(sys.data.agent_home, 'agent.json');
+    const r = await c.invoke('transfer.send', { code: 'x'.repeat(48), path: agentJson });
+    assert.equal(r.status, 'failed', 'croc 二进制不存在应返回 failed 信封（能力层错误不抛）');
+    assert.equal(r.error?.name, 'E_EXECUTION_FAILED', `错误名应为 E_EXECUTION_FAILED，实际 ${r.error?.name}`);
+
+    // 5. 崩溃链回归：失败后 agent 仍能服务其他能力
+    const alive = await c.invoke('system.info', {});
+    assert.equal(alive.status, 'ok', 'transfer 失败后 agent 不应被打死');
+  } finally {
+    c.close();
+    child.kill('SIGTERM');
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
+/**
  * 契约形状守卫（v-contract）：对**真实被控端**调用只读能力，
  * 断言返回字段 **⊆** manifest `returns_schema` 声明的字段。
  *
@@ -1835,6 +1895,9 @@ async function main() {
     await test('v17 音频控制：读状态 / 写回原值 / 参数校验', testAudio);
     await test('v19 拉取式自更新：HTTP 下载 + 哈希校验（dry-run）', testSelfUpdate);
     await test('v21 网络安全：网段白名单 + 证书指纹钉住（TOFU 与拒绝）', testNetworkSecurity);
+
+    // ---------- v20 croc 旁路数据面契约（不真跑 croc）----------
+    await test('v20 croc 旁路传输：manifest / 参数校验 / 失败信封不崩 agent', testTransferContract);
 
     // ---------- 契约形状（agent 实现 ↔ 协议契约）----------
     await test('契约形状：只读能力返回字段与 manifest returns_schema 一致', testContractShapes);

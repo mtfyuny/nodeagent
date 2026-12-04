@@ -169,7 +169,7 @@ nodeagent --node win audit anchor --note "每日例行"   # 追加一个锚点
 > 真正发挥价值的前提：把锚点文件指向**另一台机器 / 网盘同步目录**。
 > 本机文件被整盘重写时，锚点也随之消失 —— 那就等于没锚。
 
-**54 项能力** · **44 个 MCP 工具** · **502 项单元测试** · **50 项端到端用例**（34 通用 + 16 Windows 专属） · **23 项 Rust 壳单测**（真跑 Node sidecar）（CI 在真实 Windows / Linux runner 上验证）
+**54 项能力** · **44 个 MCP 工具** · **508 项单元测试** · **51 项端到端用例**（35 通用 + 16 Windows 专属） · **23 项 Rust 壳单测**（真跑 Node sidecar）（CI 在真实 Windows / Linux runner 上验证）
 
 > 关键里程碑：**GUI 语义**（`window.list` + `screen.find`，UIA 找不到自动降级 OCR）
 > 让 AI 从「看得到画面但读不懂界面」变成「按名字取坐标点下去」。
@@ -470,13 +470,14 @@ nodeagent push <本地文件> <远端路径> [--create-dirs]  # 上传（自动�
 ### 大文件旁路（croc，GB 级跨公网）
 
 `fs.*` 分块走 WSS（base64 膨胀 33%），适合 MB 级；GB 级用 croc 旁路数据面：身份/授权/code/审计仍走 WSS，croc 只搬字节。
-两端须各装 **croc v11.6.8**（版本钉死 + sha256 校验），被控端 `agent.json` 开启并配自建 relay：
+**croc v11.6.8 已随 `pack:win` / `pack:mac` 分发**（版本钉死 + 官方 sha256 校验，缓存键含平台+架构防串包）；
+`--no-croc` 可跳过打包，此时两端须自行安装同版本 croc。被控端 `agent.json` 开启并配自建 relay：
 
 ```jsonc
 // 被控端 agent.json（节选）
 "transfer": {
   "enabled": true,
-  "croc_path": "C:\\tools\\croc.exe",   // 或留空从 PATH 找
+  "croc_path": "C:\\nodeagent\\croc.exe", // 随包分发：指向解压目录内的 croc.exe；留空则从 PATH 找
   "relays": ["relay.example.com:9009"], // 自建 relay，勿用公共中继
   "pass": "<CROC_PASS>",
   "transport": "relay",                 // derp = Tailcat P2P 直连（需能访问 tailcat.dev）
@@ -643,8 +644,8 @@ node apps/cli/dist/index.js connect hub.example.com --port 443 --hub-token <Hub 
 ```bash
 pnpm build        # 构建全部包
 pnpm typecheck    # 类型检查
-pnpm test:unit    # 单元测试（502 项：协议纯函数 / 清单守护 / 审计链 / ACL / 宏引擎 / 分组 / Hub 授权 / 指标 / 助手与预加载段 / croc 传输）
-pnpm test:e2e     # 端到端测试（50 项：34 通用 + 16 Windows 专属；通用含 TLS / 零信任 / 发现 / 文件 / Hub，专属走 test:windows）
+pnpm test:unit    # 单元测试（508 项：协议纯函数 / 清单守护 / 审计链 / ACL / 宏引擎 / 分组 / Hub 授权 / 指标 / 助手与预加载段 / croc 传输 / croc 分发）
+pnpm test:e2e     # 端到端测试（51 项：35 通用 + 16 Windows 专属；通用含 TLS / 零信任 / 发现 / 文件 / croc 旁路 / Hub，专属走 test:windows）
 pnpm test:windows # Windows 专属能力（服务 / 软件 / winget 真实装软件）
 pnpm verify       # 对已配置的被控端跑全套验收并输出报告
 node scripts/verify-mcp-events.mjs   # 验证 MCP 事件双通路（推送 + 拉取）

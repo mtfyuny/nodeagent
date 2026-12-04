@@ -11,7 +11,8 @@
  *   ├── control.cmd   控制台菜单（启动/停止/状态/日志/卸载）
  *   ├── install.ps1   底层安装脚本（由 install.cmd 调用）
  *   ├── control.ps1   底层控制脚本（由 control.cmd 调用）
- *   └── uninstall.ps1 底层卸载脚本
+ *   ├── uninstall.ps1 底层卸载脚本
+ *   └── croc.exe      croc 旁路数据面二进制（v11.6.8，sha256 钉死；--no-croc 可跳过）
  *
  * 注意：PSK.txt **不打进 zip**（zip 会作为公开 Release 资产发布，含密钥=公开密钥）；
  *      它在被控端首次运行 install.cmd 时生成，只留在本机安装目录。
@@ -26,6 +27,7 @@ import { randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bundleAgent } from './lib/bundle-agent.mjs';
+import { ensureCrocBinary } from './lib/croc-binary.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = join(__dirname, '..');
@@ -35,12 +37,14 @@ const getArg = (k, d) => {
   const i = args.indexOf(k);
   return i >= 0 && args[i + 1] ? args[i + 1] : d;
 };
+const hasFlag = (k) => args.includes(k);
 
 const NODE_VERSION = getArg('--node', 'v22.20.0');
 // 2026-10-11：Windows 也分架构。x64 包在 **ARM Windows（含虚拟化平台的 Win11 ARM）** 上
 // 能启动、能 listen，但 **TLS 握手不完成**（Prism 模拟下协议层异常）→ 必须按架构出包。
 // 用法：node scripts/pack.mjs --arch arm64  → nodeagent-win-arm64.zip
 const NODE_ARCH = getArg('--arch', 'x64');
+const WITH_CROC = !hasFlag('--no-croc');
 const OUT_DIR = getArg('--out', join(root, 'release'));
 const PKG_DIR = join(OUT_DIR, `nodeagent-win-${NODE_ARCH}`);
 const MIRROR = process.env.NODEAGENT_NODE_MIRROR ?? 'https://npmmirror.com/mirrors/node';
@@ -181,6 +185,21 @@ async function main() {
   writeFileSync(join(PKG_DIR, 'PSK.txt'), `${psk}\n`, 'utf8');
   log(`  PSK.txt 已生成（${psk.length} 位${pskArg ? '，来自 --psk' : '，随机'}）`);
 
+  // croc 旁路数据面二进制（v11.6.8）：按 **目标架构**（--arch）下载对应的 croc.exe，
+  // 与 node.exe 同目录（install.ps1 从 $PSScriptRoot 启动 agent，croc.exe 随包就地可用）。
+  // 缓存键含版本+平台+arch，且下载/缓存均强制 sha256 校验，不过不落盘。
+  if (WITH_CROC) {
+    log('\n  --- croc 旁路数据面二进制（版本钉死 + sha256）---');
+    const r = await ensureCrocBinary({
+      platform: 'win32',
+      arch: NODE_ARCH,
+      cacheDir: join(OUT_DIR, '.cache'),
+      destDir: PKG_DIR,
+      log,
+    });
+    log(`  ✓ croc ${r.version} (${NODE_ARCH}) → croc.exe（${(statSync(r.path).size / 1024 / 1024).toFixed(1)}MB）`);
+  }
+
   // README：给第一次上手的人看一眼该双击哪个文件
   writeFileSync(join(PKG_DIR, 'README.txt'), [
     'nodeagent - Windows 被控端',
@@ -207,6 +226,14 @@ async function main() {
     '   装完 / 免安装启动后，密钥会打印在屏幕上；也可用 run-portable.cmd status 查看',
     '   这就是 Mac 端 --key 要填的值',
     '',
+    ...(WITH_CROC ? [
+      '【GB 级大文件传输（croc 旁路）】',
+      '   * 本包附带 croc.exe（v11.6.8，sha256 已校验），用于跨公网 GB 级文件传输',
+      '   * 默认关闭。启用需在 agent.json 的 transfer 段设置 enabled=true、relays、pass',
+      '   * 自建 relay：croc relay --ports 9009-9013（设 CROC_PASS），relay 地址须两端一致',
+      '   * 控制端用 nodeagent send/recv，配 --target relay:port 指定同一 relay',
+      '',
+    ] : []),
     '【注意】',
     '   * 整个文件夹可以固定放在 D:\\nodeagent，但**装完不要移动或改名**',
     '   * agent 每次开机登录后自动启动，无需再双击任何东西',

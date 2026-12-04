@@ -42,6 +42,12 @@ echo "  - nodeagent      控制端 CLI"
 echo "  - nodeagentd     常驻连接池 daemon（nodeagent daemon start 拉起）"
 echo "  - nodeagent-mcp  MCP server（供 WorkBuddy 调用）"
 
+# croc 旁路数据面（pack:mac --no-croc 时不存在，容忍缺失）
+if [ -f "$SRC/croc" ]; then
+  install -m 755 "$SRC/croc" "$BIN_DIR/croc"
+  echo "  - croc           GB 级旁路传输数据面（v11.6.8，sha256 已校验）"
+fi
+
 # 4. PATH 检查
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
