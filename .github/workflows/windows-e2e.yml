@@ -137,9 +137,18 @@ jobs:
           try {
             $names = $z.Entries.Name
             # 必须随包分发
-            foreach ($need in @('install.cmd','control.cmd','install.ps1','control.ps1','README.txt','agent.mjs','node.exe')) {
+            foreach ($need in @('install.cmd','control.cmd','install.ps1','control.ps1','README.txt','agent.mjs','node.exe','croc.exe')) {
               if ($names -notcontains $need) { throw "missing in package: $need" }
             }
+            # croc 旁路数据面：pack:win 须真下载并打进包（版本钉死 + 官方 sha256）。
+            # 这里校验交付物内的 croc.exe 能执行且版本 = 钉死版（不只是「文件在」）。
+            $crocEntry = $z.Entries | Where-Object { $_.Name -eq 'croc.exe' } | Select-Object -First 1
+            $crocTmp = Join-Path $PWD 'croc-verify.exe'
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($crocEntry, $crocTmp, $true)
+            $crocVer = & $crocTmp --version 2>&1 | Out-String
+            if ($crocVer -notmatch '11\.6\.8') { throw "croc.exe 版本不符：期望 v11.6.8，实际 $crocVer" }
+            Remove-Item -Force $crocTmp
+            Write-Host "OK  croc.exe 可执行且版本 = v11.6.8"
             # 必须**不**在包内：PSK.txt 是现生成给本机的，打进公开资产等于泄露密钥
             # （eaca9e0 起已从 zip 剔除；此处反向断言守住该性质）
             foreach ($forbidden in @('PSK.txt','*.key','*.pem','certs')) {
@@ -171,6 +180,10 @@ jobs:
           foreach ($arch in @('x64','arm64')) {
             node scripts/lib/zip-pe-arch.mjs "release/nodeagent-win-$arch.zip" $arch
             if ($LASTEXITCODE -ne 0) { throw "node.exe 架构校验失败（$arch）—— 严禁发布该包" }
+            # croc.exe 同样按目标架构随包分发（同一 zip、同一 PE 校验器，换条目名）。
+            # 串包后果与 node.exe 一致：ARM 包里塞进 x64 croc → 该架构上传输直接不可用。
+            node --input-type=module -e "import {checkZipArch} from './scripts/lib/zip-pe-arch.mjs'; const r=checkZipArch('release/nodeagent-win-$arch.zip','$arch','croc.exe'); if(!r.ok){console.error('croc.exe 架构='+r.gotName+' 期望='+r.wantName); process.exit(1)} console.log('croc.exe = '+r.gotName)"
+            if ($LASTEXITCODE -ne 0) { throw "croc.exe 架构校验失败（$arch）—— 严禁发布该包" }
           }
       - name: 冒烟 — 被控端监听
         shell: pwsh
@@ -218,3 +231,43 @@ jobs:
         run: |
           Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           ./scripts/uninstall.ps1 -Port 18769 -Purge
+
+  # croc 旁路数据面的 ARM64 原生验证（2026-12-04）。
+  #
+  # 为什么单独一个 job：上面的 windows-e2e 跑在 windows-latest（x64），
+  # 只能执行 x64 二进制。arm64 包里的 croc.exe 若串成 x64（node.exe 曾在
+  # arm64 包里串成 x64，后果是能 listen 但 TLS 握手不完成），PE 头能抓到，
+  # 但「arm64 二进制在 ARM Windows 上真跑不起来」只有原生 runner 能验证。
+  # 这里用 GitHub 的 windows-11-arm runner 真跑 arm64 croc.exe --version。
+  croc-arm64-native:
+    name: croc ARM64 原生执行验证
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v5
+
+      - name: 安装 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: 断言 runner 为原生 ARM64
+        shell: pwsh
+        run: |
+          $arch = node -p "process.arch"
+          Write-Host "runner process.arch = $arch"
+          if ($arch -ne 'arm64') {
+            throw "期望原生 arm64 runner，实际 $arch —— 模拟架构下真机验证无意义"
+          }
+
+      # 验证脚本自带：真下载 → 官方 sha256 → PE Machine=0xaa64 → 真执行 --version=v11.6.8。
+      # 无 pnpm install 依赖：croc-binary.mjs 与 zip-pe-arch.mjs 只用 Node 内置模块。
+      - name: croc.exe 下载 / 校验 / 原生执行
+        run: node scripts/ci/verify-croc-native.mjs --arch arm64
