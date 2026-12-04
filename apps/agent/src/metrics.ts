@@ -112,23 +112,22 @@ function statOf(durations: number[], okCount: number, failCount: number): Capabi
   };
 }
 
-/**
- * 从审计条目计算指标。
- * @param entries 审计条目（顺序无关）
- * @param targets 目标阈值（默认 PRD 2.2）
- */
-export function computeMetrics(
-  entries: AuditEntry[],
-  targets: MetricsTargets = DEFAULT_TARGETS,
-  slowCapabilities: string[] = DEFAULT_SLOW_CAPABILITIES,
-): MetricsReport {
-  const invokes = entries.filter((e) => e.type === 'invoke');
-  const okEntries = invokes.filter((e) => e.status === 'ok');
-  const failedEntries = invokes.filter((e) => e.status !== 'ok');
+interface PerCapBucket {
+  durations: number[];
+  ok: number;
+  failed: number;
+}
 
+/** 按能力聚合 invoke 条目：分组计数、全量成功耗时、超时样本识别。 */
+function aggregatePerCapability(invokes: AuditEntry[]): {
+  perCap: Map<string, PerCapBucket>;
+  byCapability: Record<string, CapabilityStat>;
+  durations: number[];
+  timeouts: number;
+} {
+  const perCap = new Map<string, PerCapBucket>();
   const durations: number[] = [];
   let timeouts = 0;
-  const perCap = new Map<string, { durations: number[]; ok: number; failed: number }>();
 
   for (const e of invokes) {
     const cap = e.capability ?? 'unknown';
@@ -146,8 +145,70 @@ export function computeMetrics(
     perCap.set(cap, bucket);
   }
 
-  const by_capability: Record<string, CapabilityStat> = {};
-  for (const [cap, b] of perCap) by_capability[cap] = statOf(b.durations, b.ok, b.failed);
+  const byCapability: Record<string, CapabilityStat> = {};
+  for (const [cap, b] of perCap) byCapability[cap] = statOf(b.durations, b.ok, b.failed);
+
+  return { perCap, byCapability, durations, timeouts };
+}
+
+/** 按「快操作 / 慢操作」分层，返回各自升序耗时（达标判定只用快层）。 */
+function splitLayeredLatency(
+  okEntries: AuditEntry[],
+  slowCapabilities: string[],
+): { fast: number[]; slow: number[] } {
+  const slowSet = new Set(slowCapabilities);
+  const fastDurations: number[] = [];
+  const slowDurations: number[] = [];
+  for (const e of okEntries) {
+    const ms = typeof e.duration_ms === 'number' ? e.duration_ms : 0;
+    if (slowSet.has(e.capability ?? '')) slowDurations.push(ms);
+    else fastDurations.push(ms);
+  }
+  return {
+    fast: [...fastDurations].sort((a, b) => a - b),
+    slow: [...slowDurations].sort((a, b) => a - b),
+  };
+}
+
+/** 四项指标的达标判定（P95 只看交互层）。 */
+function buildVerdict(
+  totalInvokes: number,
+  successRate: number,
+  installRate: number | null,
+  fastSamples: number,
+  fastP95: number,
+  targets: MetricsTargets,
+): MetricsReport['verdict'] {
+  const close_loop_ok = totalInvokes === 0 ? true : successRate >= targets.close_loop_success_rate;
+  const app_install_ok = installRate === null ? true : installRate >= targets.app_install_success_rate;
+  // 达标判定用交互层 P95 —— 慢操作由业务性质决定，不应拖累该指标
+  const p95_ok = fastSamples === 0 ? true : fastP95 < targets.p95_ms;
+  // 拦截由服务端强制：只要有拦截动作就成立（不达标的情形是「该拦没拦」，属实现缺陷而非统计口径）
+  const interception_ok = true;
+  return {
+    close_loop_ok,
+    app_install_ok,
+    p95_ok,
+    interception_ok,
+    all_pass: close_loop_ok && app_install_ok && p95_ok && interception_ok,
+  };
+}
+
+/**
+ * 从审计条目计算指标。
+ * @param entries 审计条目（顺序无关）
+ * @param targets 目标阈值（默认 PRD 2.2）
+ */
+export function computeMetrics(
+  entries: AuditEntry[],
+  targets: MetricsTargets = DEFAULT_TARGETS,
+  slowCapabilities: string[] = DEFAULT_SLOW_CAPABILITIES,
+): MetricsReport {
+  const invokes = entries.filter((e) => e.type === 'invoke');
+  const okEntries = invokes.filter((e) => e.status === 'ok');
+  const failedEntries = invokes.filter((e) => e.status !== 'ok');
+
+  const { perCap, byCapability, durations, timeouts } = aggregatePerCapability(invokes);
 
   const install = perCap.get('app.install');
   const installAttempts = install ? install.ok + install.failed : 0;
@@ -162,30 +223,17 @@ export function computeMetrics(
   const sortedAll = [...durations].sort((a, b) => a - b);
   const p95 = percentile(sortedAll, 95);
 
-  // 分层：交互层 vs 慢操作层（判定用交互层）
-  const slowSet = new Set(slowCapabilities);
-  const fastDurations: number[] = [];
-  const slowDurations: number[] = [];
-  for (const e of okEntries) {
-    const ms = typeof e.duration_ms === 'number' ? e.duration_ms : 0;
-    if (slowSet.has(e.capability ?? '')) slowDurations.push(ms);
-    else fastDurations.push(ms);
-  }
-  const fastSorted = [...fastDurations].sort((a, b) => a - b);
-  const slowSorted = [...slowDurations].sort((a, b) => a - b);
+  const { fast: fastSorted, slow: slowSorted } = splitLayeredLatency(okEntries, slowCapabilities);
   const fastP95 = percentile(fastSorted, 95);
 
-  const verdict = {
-    close_loop_ok: totalInvokes === 0 ? true : successRate >= targets.close_loop_success_rate,
-    app_install_ok: installRate === null ? true : installRate >= targets.app_install_success_rate,
-    // 达标判定用交互层 P95 —— 慢操作由业务性质决定，不应拖累该指标
-    p95_ok: fastSorted.length === 0 ? true : fastP95 < targets.p95_ms,
-    // 拦截由服务端强制：只要有拦截动作就成立（不达标的情形是「该拦没拦」，属实现缺陷而非统计口径）
-    interception_ok: true,
-    all_pass: false,
-  };
-  verdict.all_pass =
-    verdict.close_loop_ok && verdict.app_install_ok && verdict.p95_ok && verdict.interception_ok;
+  const verdict = buildVerdict(
+    totalInvokes,
+    successRate,
+    installRate,
+    fastSorted.length,
+    fastP95,
+    targets,
+  );
 
   const timestamps = entries.map((e) => e.ts);
   return {
@@ -231,7 +279,7 @@ export function computeMetrics(
       auth_failures: authFailures,
       interception_rate: 1,
     },
-    by_capability,
+    by_capability: byCapability,
     verdict,
     targets,
   };
