@@ -114,6 +114,10 @@ export interface Options {
   yes?: boolean;
   seconds?: string;
   intervalMs?: string;
+  /** v20 croc 旁路传输：本地 croc 二进制路径 */
+  croc?: string;
+  /** v20 croc 旁路传输：relay | derp */
+  transport?: string;
 }
 
 /** 文件分块传输的块大小（fs.read/write 用，v5） */

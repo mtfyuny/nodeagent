@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { createServer as createHttpServer, type IncomingMessage } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { MAX_WS_PAYLOAD_BYTES } from '@nodeagent/protocol';
 import type { HubConfig } from './config.js';
 import { nodeAllowed, nodeMayRegister, resolveToken, visibleNodes, type ResolvedToken } from './authz.js';
 import type {
@@ -117,7 +118,12 @@ export function createHubServer(cfg: HubConfig): Promise<HubServer> {
   const httpServer = cfg.tls
     ? createHttpsServer({ cert: readFileSync(cfg.tls.cert_file), key: readFileSync(cfg.tls.key_file) })
     : createHttpServer();
-  const wss = new WebSocketServer({ server: httpServer });
+  // ⚠️ maxPayload 与 error 监听必须成对出现（见 MAX_WS_PAYLOAD_BYTES 注释）：
+  //    ws 默认 100MB，未认证连接即可发单帧 → 内存放大；而一旦设了上限，
+  //    超限会在 socket 上触发 error（WS_ERR_UNSUPPORTED_MESSAGE_LENGTH）——
+  //    本文件此前**没有任何 ws error 监听**，只加 maxPayload 会让「内存可被撑大」
+  //    变成「一个包打崩 Hub」，比不改更糟。故两者一起加。
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   const send = (ws: WebSocket, msg: HubOutbound): void => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -310,6 +316,10 @@ export function createHubServer(cfg: HubConfig): Promise<HubServer> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname.replace(/\/+$/, '');
     const remote = req.socket.remoteAddress ?? '?';
+
+    // ⚠️ 必须在任何分流之前挂上：socket 级 error（含超限 WS_ERR_UNSUPPORTED_MESSAGE_LENGTH）
+    //    若无人监听就是未捕获异常 → 整个 Hub 退出。挂在这一处即覆盖 agent/client/未知路径三条分支。
+    ws.on('error', (err: Error) => log('warn', `连接错误（remote=${remote}）: ${err.message}`));
 
     if (path === '/hub/agent') handleAgentSocket(ws, remote);
     else if (path === '/hub/client') handleClientSocket(ws, remote);

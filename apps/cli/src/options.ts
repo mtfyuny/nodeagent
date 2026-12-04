@@ -133,6 +133,9 @@ export function parseOptions(rest: string[]): { opts: Options; positionals: stri
       volume: { type: 'string' },
       seconds: { type: 'string' },
       'interval-ms': { type: 'string' },
+      // v20 croc 旁路传输（本地二进制路径 + 传输路径）
+      croc: { type: 'string' },
+      transport: { type: 'string' },
     },
     allowPositionals: true,
     strict: false,
@@ -215,6 +218,8 @@ export function parseOptions(rest: string[]): { opts: Options; positionals: stri
       volume: values['volume'] as string | undefined,
       seconds: values['seconds'] as string | undefined,
       intervalMs: values['interval-ms'] as string | undefined,
+      croc: values['croc'] as string | undefined,
+      transport: values['transport'] as string | undefined,
       name: values['name'] as string | undefined,
       recursive: Boolean(values['recursive']),
       pattern: values['pattern'] as string | undefined,

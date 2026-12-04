@@ -19,6 +19,7 @@ import {
   makeError,
   CapabilityError,
   CAPABILITY_MANIFEST,
+  MAX_WS_PAYLOAD_BYTES,
   findCapability,
   validate,
   applyDefaults,
@@ -632,7 +633,12 @@ export function createAgentServer(cfg: AgentConfig, tls: TlsMaterial | null): Pr
   const httpServer = tls
     ? createHttpsServer({ cert: tls.cert, key: tls.key })
     : createHttpServer();
-  const wss = new WebSocketServer({ server: httpServer });
+  // ⚠️ maxPayload 必须显式设：ws 默认值是 **100MB**，而未认证连接就能发单帧消息
+  //    （实测：不设时一条 2MB 未认证消息直接被接收、heap 涨 2.2MB；乘默认 max_connections=8
+  //    峰值可达 800MB）。取 64MB：既能压低单帧上界，又不误杀 fs.read(8MB→base64 10.67MB)、
+  //    shell.exec(20MB)、screen.capture(40MB) 这些合法响应。理由详见 MAX_WS_PAYLOAD_BYTES 注释。
+  //    超限时 ws 以 1009 关闭连接；本文件的 ws.on('error') 已存在，不会崩进程。
+  const wss = new WebSocketServer({ server: httpServer, maxPayload: MAX_WS_PAYLOAD_BYTES });
 
   // v23②：连接数上限（判定放在连接入口，见下方 wss.on('connection')）
   const maxConnections = Math.max(1, cfg.security?.max_connections ?? 8);

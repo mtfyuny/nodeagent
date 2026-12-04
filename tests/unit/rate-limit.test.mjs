@@ -49,6 +49,98 @@ test('A-P0-2③：不限速时不建桶（与旧行为一致：直接放行）',
   assert.equal(rl.size(), 0, '不限速的调用不得留下桶');
 });
 
+/**
+ * 差分测试：把「每次无条件全量清扫」的朴素实现当语义基准（= 改前实现），
+ * 随机推进时间逐轮比对桶数与放行结果。
+ *
+ * ⚠️ 为什么必须测：新增的 O(1) 快速否定只允许「多扫」，绝不允许「漏扫」。
+ *    漏扫会让过期桶长期留存 → size 变大、容量上限被无效键占用。这里直接钉死
+ *    「任何时刻桶数都与朴素实现逐轮相等」。
+ */
+function createNaiveLimiter(opts = {}) {
+  const maxKeys = opts.maxKeys ?? 10_000;
+  const now = opts.now ?? Date.now;
+  const buckets = new Map();
+  return {
+    allow(identity, limitPerMin, bucket) {
+      if (!limitPerMin || limitPerMin <= 0) return true;
+      const key = `${identity}|${bucket}`;
+      const t = now();
+      for (const [k, times] of buckets) {
+        if (times.length === 0 || t - times[times.length - 1] >= WINDOW_MS) buckets.delete(k);
+      }
+      while (buckets.size >= maxKeys) {
+        const oldest = buckets.keys().next();
+        if (oldest.done) break;
+        buckets.delete(oldest.value);
+      }
+      const recent = (buckets.get(key) ?? []).filter((ts) => t - ts < WINDOW_MS);
+      if (recent.length >= limitPerMin) {
+        buckets.set(key, recent);
+        return false;
+      }
+      recent.push(t);
+      buckets.set(key, recent);
+      return true;
+    },
+    size() {
+      return buckets.size;
+    },
+  };
+}
+
+const WINDOW_MS = 60_000;
+
+test('快速否定不漏扫：与朴素全量清扫实现逐轮等价（差分测试，含时间跳跃/跨窗口/容量淘汰）', () => {
+  // 固定种子的 LCG，避免随机用例抖动导致 CI 偶发红
+  let seed = 20261204;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+
+  let t = 1_000_000;
+  const clock = () => t;
+  const fast = createRateLimiter({ now: clock, maxKeys: 8 });
+  const naive = createNaiveLimiter({ now: clock, maxKeys: 8 });
+
+  for (let round = 0; round < 400; round += 1) {
+    // 时间步长覆盖三种情形：小步（窗口内）、跨越窗口、远超窗口的跳跃
+    const r = rand();
+    t += r < 0.55 ? Math.floor(rand() * 3000) : r < 0.85 ? Math.floor(rand() * 70_000) : Math.floor(rand() * 400_000);
+
+    const key = `c${Math.floor(rand() * 6)}`;
+    const limit = 1 + Math.floor(rand() * 3);
+    const fastOk = fast.allow(key, limit, 'cap');
+    const naiveOk = naive.allow(key, limit, 'cap');
+
+    assert.equal(fastOk, naiveOk, `第 ${round} 轮放行结果不一致（t=${t}, key=${key}, limit=${limit}）`);
+    assert.equal(
+      fast.size(),
+      naive.size(),
+      `第 ${round} 轮桶数不一致：快速实现 ${fast.size()} vs 朴素 ${naive.size()}（t=${t}）—— 漏扫或多扫`,
+    );
+  }
+});
+
+test('快速否定：最旧桶未过期时不得误删（同桶重复活跃不得让下界失真）', () => {
+  let t = 1_000_000;
+  const rl = createRateLimiter({ now: () => t });
+
+  // A 桶在 t 建，随后在窗口内反复活跃（其 last 不断变大，但下界仍停在 t）
+  assert.equal(rl.allow('a', 100, 'cap'), true);
+  t += 40_000;
+  assert.equal(rl.allow('a', 100, 'cap'), true);
+  // B 桶在 40s 建
+  assert.equal(rl.allow('b', 100, 'cap'), true);
+  assert.equal(rl.size(), 2);
+
+  // t=61s：A 的 last=40s（未过期）、B 的 last=40s（未过期）→ 一个都不许删
+  t = 1_000_000 + 61_000;
+  assert.equal(rl.allow('a', 100, 'cap'), true);
+  assert.equal(rl.size(), 2, '两个桶都还在窗口内，不得被误删');
+});
+
 test('A-P0-2③：过期键被清扫（假时钟推进 61s → 桶清空且重新放行）', () => {
   let t = 1_000_000;
   const rl = createRateLimiter({ now: () => t });

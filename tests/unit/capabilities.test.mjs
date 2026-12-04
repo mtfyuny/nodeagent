@@ -61,11 +61,14 @@ test('清单：v7~v11 新能力均已登记', () => {
     'system.audio.set',
     // L2 系统级审计兜底（2026-10-17，见 docs/AUDIT-L2.md）
     'system.audit.l2',
+    // v20 croc 旁路数据面（GB 级跨公网传输）
+    'transfer.send',
+    'transfer.recv',
   ];
   for (const name of expected) {
     assert.ok(findCapability(name), `缺少 ${name}`);
   }
-  assert.equal(CAPABILITY_MANIFEST.length, 52, '当前应有 52 项能力');
+  assert.equal(CAPABILITY_MANIFEST.length, 54, '当前应有 54 项能力（含 v20 transfer.send/recv）');
 });
 
 // ---------- 参数校验（新能力） ----------

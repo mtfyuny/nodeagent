@@ -14,6 +14,7 @@ import { audioGet, audioSet } from './audio.js';
 import { agentUpdate } from './selfupdate.js';
 import { mouseMove, mouseClick, mouseScroll, mouseDrag, keyType, keyPress, setInputPolicy } from './input.js';
 import { fsList, fsStat, fsRead, fsWrite, setFsRoots } from './fs.js';
+import { transferSend, transferRecv, setTransferConfig } from './transfer.js';
 import { guiAwait } from './await.js';
 import { logQuery, monitorStart, monitorReport, monitorStop, monitorList, monitorDelete } from './monitor.js';
 
@@ -45,6 +46,7 @@ export type CapabilityHandler = (
 export function createCapabilityRegistry(cfg: AgentConfig): Record<string, CapabilityHandler> {
   setInputPolicy({ allowInput: cfg.allow_input === true });
   setFsRoots(cfg.fs_roots);
+  setTransferConfig(cfg.transfer);
   return {
     // v1 命令级
     [CapabilityNames.SystemInfo]: systemInfo,
@@ -117,5 +119,8 @@ export function createCapabilityRegistry(cfg: AgentConfig): Record<string, Capab
     [CapabilityNames.EventUnwatch]: eventUnwatch,
     [CapabilityNames.EventList]: eventList,
     [CapabilityNames.EventPoll]: eventPoll,
+    // v20 croc 旁路数据面（默认关闭，须 transfer.enabled=true）
+    [CapabilityNames.TransferSend]: transferSend,
+    [CapabilityNames.TransferRecv]: transferRecv,
   };
 }

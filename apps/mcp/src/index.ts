@@ -166,6 +166,8 @@ const TOOL_TO_CAPABILITY: Record<string, string> = {
   na_window_list: CapabilityNames.WindowList,
   na_window_focus: CapabilityNames.WindowFocus,
   na_screen_find: CapabilityNames.ScreenFind,
+  na_transfer_send: CapabilityNames.TransferSend,
+  na_transfer_recv: CapabilityNames.TransferRecv,
 };
 
 type Resolved = { capability: string; args: Record<string, unknown> } | { error: string };

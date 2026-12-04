@@ -1,7 +1,36 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { X509Certificate } from 'node:crypto';
-import { ipInAllowlist, certFingerprint, shortFingerprint } from '../../packages/protocol/dist/index.js';
+import {
+  ipInAllowlist,
+  certFingerprint,
+  shortFingerprint,
+  MAX_WS_PAYLOAD_BYTES,
+} from '../../packages/protocol/dist/index.js';
+
+// ---------- maxPayload 下界守卫 ----------
+// ⚠️ 这个守卫来自一次真实事故：最初取 8MB（只按 fs.write 512KB 分块估算），
+//    实测 Hub 收到 fs.read 的 10.67MB 合法响应直接 1009 关闭 —— 静态看不出，真机才暴露。
+//    这里把「合法响应的最大尺寸」写成可计算的断言，杜绝再次拍脑袋改小。
+test('MAX_WS_PAYLOAD_BYTES 必须大于所有合法响应的上界', () => {
+  const MB = 1024 * 1024;
+  // fs.read max_bytes=8388608 → base64 膨胀 4/3；MCP 工具描述明确承诺「最大 8MB」
+  const fsReadMax = Math.ceil(8388608 / 3) * 4;
+  // screen.capture Windows 的 MAX_CAPTURE_BYTES = 40MB（超限主动抛错，故 40MB 是设计上界）
+  const screenCaptureMax = 40 * MB;
+  // system.shell.exec stdout + stderr 各 10MB
+  const shellExecMax = 2 * 10 * MB;
+
+  for (const [name, size] of [
+    ['fs.read 8MB→base64', fsReadMax],
+    ['screen.capture 40MB', screenCaptureMax],
+    ['shell.exec stdout+stderr', shellExecMax],
+  ]) {
+    assert.ok(MAX_WS_PAYLOAD_BYTES > size, `${name}（${(size / MB).toFixed(2)}MB）必须能被 maxPayload 放行`);
+  }
+  // 也不能退回 ws 的默认值（那样等于没做防护）
+  assert.ok(MAX_WS_PAYLOAD_BYTES < 100 * MB, '必须低于 ws 默认 100MB，否则优化无意义');
+});
 
 // ---------- v21：来源网段白名单 ----------
 test('ipInAllowlist：未配置 = 放行全部（向后兼容）', () => {

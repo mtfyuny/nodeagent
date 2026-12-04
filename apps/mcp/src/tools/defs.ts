@@ -636,4 +636,44 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'na_transfer_send',
+    description:
+      '让被控端用 croc 发送大文件（GB 级，P2P 优先）。需被控端开启 transfer.enabled。' +
+      '调用方须先用随机生成 48 位十六进制 code（如 crypto.randomBytes(24).toString("hex")），' +
+      '并在本地用同一 code 起 croc 接收进程；两端须同时在线。一般优先用 CLI `nodeagent recv`，' +
+      '本工具供已能自行编排本地 croc 的自动化场景使用。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', minLength: 16, description: '控制面生成的强随机配对码（两端共用）' },
+        path: { type: 'string', description: '被控端本地文件路径（受 fs_roots 约束）' },
+        relay: { type: 'string', description: '可选：自建 relay host:port' },
+        transport: { type: 'string', enum: ['relay', 'derp'], description: '默认 relay；derp 为 P2P 直连' },
+        timeout_ms: { type: 'integer', description: '超时毫秒，默认 30 分钟' },
+      },
+      required: ['code', 'path'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'na_transfer_recv',
+    description:
+      '让被控端用 croc 接收大文件（GB 级）。落地目录固定为 transfer.recv_root，' +
+      '传完按 expected_sha256 复核。调用方须生成强随机 code 并在本地起 croc 发送进程，两端同时在线。' +
+      '一般优先用 CLI `nodeagent send`。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', minLength: 16, description: '控制面生成的强随机配对码（两端共用）' },
+        relay: { type: 'string', description: '可选：自建 relay host:port' },
+        transport: { type: 'string', enum: ['relay', 'derp'] },
+        expected_name: { type: 'string', description: '期望文件名（只取 basename）' },
+        expected_sha256: { type: 'string', description: '期望 sha256，传完比对' },
+        timeout_ms: { type: 'integer' },
+      },
+      required: ['code'],
+      additionalProperties: false,
+    },
+  },
 ] as const;

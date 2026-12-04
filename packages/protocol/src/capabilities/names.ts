@@ -66,6 +66,9 @@ export const CapabilityNames = {
   EventUnwatch: 'event.unwatch',
   EventList: 'event.list',
   EventPoll: 'event.poll',
+  // v20 croc 旁路数据面（GB 级跨公网传输；控制面仍走 WSS）
+  TransferSend: 'transfer.send',
+  TransferRecv: 'transfer.recv',
 } as const;
 
 export type CapabilityName = (typeof CapabilityNames)[keyof typeof CapabilityNames];

@@ -50,15 +50,39 @@ export function createRateLimiter(opts: RateLimiterOptions = {}): RateLimiter {
   const now = opts.now ?? Date.now;
   const buckets = new Map<string, number[]>();
 
+  /**
+   * 所有桶「最后活跃时间」的**保守下界**（只做快速否定，不是真源）。
+   *
+   * ⚠️ 为什么需要（性能，2026-12-04 实测）：原实现每次 `allow()` 都 `for (const [k, times] of buckets)`
+   *    全量遍历做清扫。桶数 10 → 2.2µs/次，桶数 9000 → **43.2µs/次（慢 20 倍）**；
+   *    而桶数可被外部推高（psk 模式 client_id 自报，容量上限 10000）→ 未认证即可放大成 CPU DoS。
+   *
+   * 判据：`t - oldestActiveAt < WINDOW_MS` 说明**连最旧的桶都还没过期** → 本次零遍历直接跳过清扫。
+   * 这是**零漏判**的否定式判断 —— oldestActiveAt 只被「重算」和「取更小值」更新，
+   * 永远不会大于真实最小值，故「它都没过期 ⇒ 没有桶过期」恒成立。宁可多扫一次，绝不漏扫。
+   *
+   * 与 audit.ts 的轮转计数短路同一套思路：**计数/下界只做否定，大小真源仍靠实际检查**。
+   * 语义与改前逐字节一致：过期的桶仍会在第一次判定时被清掉（既有测试 A-P0-2③ 钉住这点）。
+   */
+  let oldestActiveAt = Number.POSITIVE_INFINITY;
+
   return {
     allow(identity: string, limitPerMin: number | undefined, bucket: string): boolean {
       if (!limitPerMin || limitPerMin <= 0) return true;
       const key = `${identity}|${bucket}`;
       const t = now();
 
-      // 清扫①：过期键直接删（只增不删 = 内存无界增长；自报 client_id 可枚举造键）
-      for (const [k, times] of buckets) {
-        if (times.length === 0 || t - times[times.length - 1]! >= WINDOW_MS) buckets.delete(k);
+      // 清扫①（快路径）：最旧的桶都还在窗口内 → 不可能有过期键，零遍历。
+      if (t - oldestActiveAt >= WINDOW_MS) {
+        for (const [k, times] of buckets) {
+          if (times.length === 0 || t - times[times.length - 1]! >= WINDOW_MS) buckets.delete(k);
+        }
+        // 清扫后重算精确下界（此后只靠新桶/淘汰继续压低下界）
+        oldestActiveAt = Number.POSITIVE_INFINITY;
+        for (const times of buckets.values()) {
+          const last = times[times.length - 1];
+          if (last !== undefined && last < oldestActiveAt) oldestActiveAt = last;
+        }
       }
       // 清扫②：容量上限，超出淘汰最旧（插入序 = 时间序，首键最旧）
       while (buckets.size >= maxKeys) {
@@ -67,6 +91,7 @@ export function createRateLimiter(opts: RateLimiterOptions = {}): RateLimiter {
         buckets.delete(oldest.value);
       }
 
+      const isNewBucket = !buckets.has(key);
       const recent = (buckets.get(key) ?? []).filter((ts) => t - ts < WINDOW_MS);
       if (recent.length >= limitPerMin) {
         buckets.set(key, recent);
@@ -74,6 +99,8 @@ export function createRateLimiter(opts: RateLimiterOptions = {}): RateLimiter {
       }
       recent.push(t);
       buckets.set(key, recent);
+      // 新桶才可能把下界压低；已存在的桶活跃只会让真实值变大，故此处不更新（保守下界）
+      if (isNewBucket || t < oldestActiveAt) oldestActiveAt = Math.min(oldestActiveAt, t);
       return true;
     },
     size(): number {

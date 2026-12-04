@@ -94,6 +94,30 @@ export interface AgentConfig {
    */
   fs_roots?: string[];
   /**
+   * v20：croc 旁路数据面（GB 级跨公网传输）。默认不启用 —— 高危能力，须显式开启。
+   *
+   * 信任边界：身份/授权/code 下发/审计仍走既有 WSS，croc 进程只搬字节。
+   * relay 必须是自建节点（--ports 9009-9013 + CROC_PASS），不要用公共 relay。
+   */
+  transfer?: {
+    /** 是否启用（默认 false） */
+    enabled?: boolean;
+    /** croc 二进制路径；默认从 PATH 找。版本须钉死 + sha256 校验（见 pack 脚本） */
+    croc_path?: string;
+    /** 自建 relay 列表（host:port）；选路固定取第一项，避免重连地址漂移 */
+    relays?: string[];
+    /** relay 共享密码 → CROC_PASS 环境变量 */
+    pass?: string;
+    /** 默认传输路径：relay（稳定可控，默认）| derp（P2P 直连，需能访问 tailcat.dev） */
+    transport?: 'relay' | 'derp';
+    /** 接收落地根目录，默认 <agentDir>/bulk-inbox；不信任 croc 给的路径 */
+    recv_root?: string;
+    /** 单次传输超时毫秒，默认 30 分钟 */
+    timeout_ms?: number;
+    /** 单文件大小上限字节，默认 10GB；0 = 不限 */
+    max_file_bytes?: number;
+  };
+  /**
    * v6：Hub 模式。启用后**不再监听本地端口**，改为主动外连 Hub 注册，
    * 适用于被控端位于 NAT / 无公网 IP 的环境。
    */

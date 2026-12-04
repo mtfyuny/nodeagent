@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import type { HubConfig, HubTokenRule } from './config.js';
 
 /**
@@ -43,16 +44,37 @@ export function resolveToken(cfg: HubConfig, presented: string | undefined): Res
   for (const rule of cfg.tokens ?? []) {
     // 支持前缀式「滚动令牌」：配置值以 * 结尾时按前缀匹配（便于轮换期间的灰度）
     const hit = rule.value.endsWith('*')
-      ? presented.startsWith(rule.value.slice(0, -1))
-      : presented === rule.value;
+      ? equalsConstantTime(presented.slice(0, rule.value.length - 1), rule.value.slice(0, -1))
+      : equalsConstantTime(presented, rule.value);
     if (hit) return normalizeRule(rule);
   }
 
   // 向后兼容：顶层 token 视为主令牌
-  if (presented === cfg.token) {
+  if (equalsConstantTime(presented, cfg.token)) {
     return { name: 'master', allowNodes: ['*'], denyNodes: [], isMaster: true };
   }
   return null;
+}
+
+/**
+ * 恒定时字符串比较（防时序侧信道）。
+ *
+ * 为什么需要：`presented === rule.value` 是**短路比较** —— 匹配的前缀越长耗时越久，
+ * 攻击者可据此逐字节推出令牌。同仓 `packages/protocol/src/hmac.ts` 的 `verifyHmac`
+ * 早已用 `timingSafeEqual`，Hub 侧此前是唯一漏网的一处。
+ *
+ * 边界（与 verifyHmac 同口径）：
+ * - 长度不等**直接返回 false**。这仍会泄露「长度」这一位信息，属 `timingSafeEqual`
+ *   的固有局限，业界通行（hmac.ts 也如此），不构成新增风险。
+ * - 两侧都转 UTF-8 Buffer 再比，避免多字节字符被按 UTF-16 码元比较导致长度口径不一致。
+ * - `===` 分支不得写成「取反后整体通过」：命中返回 true、不命中返回 false，
+ *   调用方 `if (hit)` 的语义与改前完全一致。
+ */
+function equalsConstantTime(a: string, b: string): boolean {
+  const ba = Buffer.from(a, 'utf8');
+  const bb = Buffer.from(b, 'utf8');
+  if (ba.length !== bb.length) return false;
+  return timingSafeEqual(ba, bb);
 }
 
 function normalizeRule(rule: HubTokenRule): ResolvedToken {

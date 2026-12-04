@@ -43,6 +43,7 @@ import {
 import { cmdRollback } from './cmd/rollback.js';
 import { cmdAwait, cmdKey, cmdMouse, cmdScreen, cmdScreenshot } from './cmd/gui.js';
 import { cmdCat, cmdLs, cmdPull, cmdPush, cmdStat } from './cmd/fs.js';
+import { cmdSend, cmdRecv } from './cmd/transfer.js';
 import { cmdNet } from './cmd/net.js';
 import { DAEMON_SOCK, fail, getClientConfig, setNodeOverride } from './core.js';
 
@@ -312,6 +313,12 @@ async function main(): Promise<void> {
       return;
     case 'push':
       await cmdPush(positionals[0], positionals[1], opts);
+      return;
+    case 'send':
+      await cmdSend(positionals[0], opts);
+      return;
+    case 'recv':
+      await cmdRecv(positionals[0], opts);
       return;
     case 'screen':
       await cmdScreen(opts);

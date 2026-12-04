@@ -90,6 +90,41 @@ test('列表可见性：只展示被授权的设备', () => {
   );
 });
 
+// —— 恒定时比较的边界（equalsConstantTime 为私有，只从 resolveToken 外部按语义钉住）——
+// 目的：证明「改成 timingSafeEqual 之后判定结果与 `===` 完全一致」，防止出现
+//       「长度不等直接放过」或「前缀永远命中」这类方向性回归。
+test('恒定时比较：长度不等必须为 false（不得因长度分支放行）', () => {
+  assert.equal(resolveToken(cfg, 'owner-toke'), null, '短一字节');
+  assert.equal(resolveToken(cfg, 'owner-tokenX'), null, '长一字节');
+  assert.equal(resolveToken(cfg, 'owner-token-extra-very-long'), null);
+  assert.equal(resolveToken(cfg, 'm'), null, '极短');
+});
+
+test('恒定时比较：差一字节必须为 false（逐位正确也没用）', () => {
+  assert.equal(resolveToken(cfg, 'owner-tokeN'), null, '末位不同');
+  assert.equal(resolveToken(cfg, 'Owner-token'), null, '首位大小写不同');
+  assert.equal(resolveToken(cfg, 'master-tokeN'), null, '主令牌末位不同');
+});
+
+test('恒定时比较：正确令牌仍返回身份（防"全拒绝"式回归）', () => {
+  assert.equal(resolveToken(cfg, 'owner-token')?.name, 'owner');
+  assert.equal(resolveToken(cfg, 'ci-token')?.name, 'ci');
+  assert.equal(resolveToken(cfg, 'guest-token')?.name, 'guest');
+  assert.equal(resolveToken(cfg, 'master-token')?.isMaster, true);
+});
+
+test('恒定时比较：前缀式令牌不因缩短比较而过度放行', () => {
+  // 配置为 roll-*，即前缀 "roll-"（5 字节）
+  assert.equal(resolveToken(cfg, 'roll-')?.name, 'rolling', '恰好等于前缀应命中');
+  assert.equal(resolveToken(cfg, 'roll')?.name, undefined, '少一横杠不得命中');
+  assert.equal(resolveToken(cfg, 'rol-2026')?.name, undefined, '前缀本身错一位不得命中');
+  assert.equal(resolveToken(cfg, 'xroll-2026')?.name, undefined, '前缀必须从首位开始');
+  // 收紧：以上三条必须真的解析失败，而非"返回了 name 为 undefined 的对象"
+  assert.equal(resolveToken(cfg, 'roll'), null);
+  assert.equal(resolveToken(cfg, 'rol-2026'), null);
+  assert.equal(resolveToken(cfg, 'xroll-2026'), null);
+});
+
 test('nodeMatches：glob 语义与转义（点号不被当通配）', () => {
   assert.equal(nodeMatches('*', 'x'), true);
   assert.equal(nodeMatches('win*', 'win_a'), true);

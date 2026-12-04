@@ -27,6 +27,7 @@ nodeagent 把一台 Windows 机器的能力**标准化成一组可授权、可�
 | **屏幕** | `screen.info` · `screen.capture` · `screen.record` · `screen.find` | 显示器 / 截屏 / **录屏为帧序列** / **元素定位三引擎**（UIA 控件树 → OCR 文字 → **图像模板**） |
 | **窗口** | `window.list` · `window.focus` | 枚举可见窗口（精确矩形）/ 置前聚焦（**Windows + macOS**） |
 | **文件** | `fs.list` · `fs.stat` · `fs.read` · `fs.write` | 列目录 / 元信息 / 分块读 / 原子写 |
+| **大文件旁路** | `transfer.send` · `transfer.recv` | **GB 级跨公网**（croc v11 数据面，P2P 优先）· 需被控端 `transfer.enabled=true` + 自建 relay，默认禁用 |
 | **输入** | `input.mouse.move` · `input.mouse.click` · `input.mouse.scroll` · `input.mouse.drag` · `input.key.type` · `input.key.press` | 键鼠控制（🔒 **默认禁用**），含**拖拽**、**字符串热键 / 预设 / 长按 / 后台定向投递** |
 | **剪贴板** | `clip.get` · `clip.set` | 读写文本**或图片**（PNG Base64） |
 | **事件订阅** | `event.watch` · `event.unwatch` · `event.list` · `event.poll` | 文件变动 / 进程启停 / 端口开闭，**主动推送**（无需轮询） |
@@ -168,7 +169,7 @@ nodeagent --node win audit anchor --note "每日例行"   # 追加一个锚点
 > 真正发挥价值的前提：把锚点文件指向**另一台机器 / 网盘同步目录**。
 > 本机文件被整盘重写时，锚点也随之消失 —— 那就等于没锚。
 
-**52 项能力** · **42 个 MCP 工具** · **487 项单元测试** · **50 项端到端用例**（34 通用 + 16 Windows 专属） · **23 项 Rust 壳单测**（真跑 Node sidecar）（CI 在真实 Windows / Linux runner 上验证）
+**54 项能力** · **44 个 MCP 工具** · **502 项单元测试** · **50 项端到端用例**（34 通用 + 16 Windows 专属） · **23 项 Rust 壳单测**（真跑 Node sidecar）（CI 在真实 Windows / Linux runner 上验证）
 
 > 关键里程碑：**GUI 语义**（`window.list` + `screen.find`，UIA 找不到自动降级 OCR）
 > 让 AI 从「看得到画面但读不懂界面」变成「按名字取坐标点下去」。
@@ -466,6 +467,38 @@ nodeagent pull <远端路径> [--out 本地文件]           # 下载（自动�
 nodeagent push <本地文件> <远端路径> [--create-dirs]  # 上传（自动分块）
 ```
 
+### 大文件旁路（croc，GB 级跨公网）
+
+`fs.*` 分块走 WSS（base64 膨胀 33%），适合 MB 级；GB 级用 croc 旁路数据面：身份/授权/code/审计仍走 WSS，croc 只搬字节。
+两端须各装 **croc v11.6.8**（版本钉死 + sha256 校验），被控端 `agent.json` 开启并配自建 relay：
+
+```jsonc
+// 被控端 agent.json（节选）
+"transfer": {
+  "enabled": true,
+  "croc_path": "C:\\tools\\croc.exe",   // 或留空从 PATH 找
+  "relays": ["relay.example.com:9009"], // 自建 relay，勿用公共中继
+  "pass": "<CROC_PASS>",
+  "transport": "relay",                 // derp = Tailcat P2P 直连（需能访问 tailcat.dev）
+  "recv_root": "C:\\data\\bulk-inbox",  // 接收固定落地目录，不信任 croc 给的路径
+  "max_file_bytes": 10737418240         // 10GB 上限
+}
+```
+
+自建 relay：`CROC_PASS='<强密码>' croc --no-update-check relay --host 0.0.0.0 --ports 9009,9010,9011,9012,9013`。
+
+```bash
+# 控制端（本机也需 croc；--croc 指定路径，默认从 PATH 找）
+nodeagent send ./big.iso                             # 本地 → 被控端（远端 transfer.recv）
+nodeagent recv "C:\\data\\big.iso" --out ./downloads # 被控端 → 本地（远端 transfer.send）
+                                  [--transport derp] [--target relay.example.com:9009]
+```
+
+> **三个坑（PoC 实测）**：① 配对码由控制面随机生成（48 位十六进制）经 WSS 下发，走 `CROC_SECRET` 环境变量，
+> croc v11.6.8 禁止命令行传码；② 禁用 `--transport auto`——大文件会静默降级到 relay，显式指定 `relay`/`derp`；
+> ③ 自建 relay 是单点，重连硬依赖首次 relay 地址可达——**传输失败请用同一命令重跑**（控制面主导重传），
+> 不依赖 croc 自动续传（同机重启会卡在 `local discovery failed`）。传完强制 sha256 复核，不一致即报错。
+
 ### 审计与密钥
 
 ```bash
@@ -610,7 +643,7 @@ node apps/cli/dist/index.js connect hub.example.com --port 443 --hub-token <Hub 
 ```bash
 pnpm build        # 构建全部包
 pnpm typecheck    # 类型检查
-pnpm test:unit    # 单元测试（487 项：协议纯函数 / 清单守护 / 审计链 / ACL / 宏引擎 / 分组 / Hub 授权 / 指标 / 助手与预加载段）
+pnpm test:unit    # 单元测试（502 项：协议纯函数 / 清单守护 / 审计链 / ACL / 宏引擎 / 分组 / Hub 授权 / 指标 / 助手与预加载段 / croc 传输）
 pnpm test:e2e     # 端到端测试（50 项：34 通用 + 16 Windows 专属；通用含 TLS / 零信任 / 发现 / 文件 / Hub，专属走 test:windows）
 pnpm test:windows # Windows 专属能力（服务 / 软件 / winget 真实装软件）
 pnpm verify       # 对已配置的被控端跑全套验收并输出报告

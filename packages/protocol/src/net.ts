@@ -113,3 +113,30 @@ export function shortFingerprint(fp: string): string {
   const tail = fp.slice(-8).toUpperCase();
   return `${head}:${tail.match(/.{1,4}/g)?.join(':')}`;
 }
+
+/**
+ * 单条 WebSocket 消息的字节上限（被控端与 Hub 共用，两端必须一致）。
+ *
+ * ⚠️ 为什么必须有：ws 库的 `maxPayload` 默认是 **100MB**，而**未认证**连接就能发单帧消息。
+ *    实测（ws 8.23.1）：不设时一条 2MB 未认证消息直接被接收、heap 涨 2.2MB；
+ *    以被控端默认 `max_connections=8` 计，峰值可达 800MB —— 未认证即可放大成 DoS。
+ *
+ * 取 64MB 的依据（⚠️ 不能再小）：必须是**所有合法响应都能通过**的上界，否则会静默误杀功能。
+ *    逐条核对（实测 + 源码）：
+ *    - `fs.read` 的 `max_bytes` 上限是 8388608（files.ts manifest 与 MCP 工具描述都明确
+ *      承诺「最大 8MB」），base64 编码后约 10.67MB；
+ *    - `system.shell.exec` 的 stdout + stderr 各 10MB，合计约 20MB；
+ *    - `screen.capture` 在 Windows 上的 base64 设计上界是 40MB（MAX_CAPTURE_BYTES，
+ *      超限主动抛错，故 40MB 是设计内合法最大值）。
+ *    64MB = 40MB 上界 + 1.6 倍余量，覆盖以上全部路径。POSIX 截屏路径无显式上限
+ *    （region 限 32M 像素），极端 8K 高熵图可能超过 —— 那是既有缺陷（该路径缺 40MB 对齐），
+ *    不在本次最小改动范围。
+ *
+ * ⚠️ 前车之鉴：最初取 8MB（只按 fs.write 的 512KB 分块估算），实测 Hub 收到 10.67MB 的
+ *    fs.read 合法响应直接 1009 关闭 —— 安全改动绝不能静默砍掉合法功能。
+ *
+ * ⚠️ 配套要求：超限时 ws 会在 socket 上触发 `error`（`WS_ERR_UNSUPPORTED_MESSAGE_LENGTH`）
+ *    并以 1009 关闭。承载连接的 ws 上**必须**有 `error` 监听，否则未捕获异常会崩掉进程 ——
+ *    也就是说「只设 maxPayload 不补 error 监听」比不设更危险。
+ */
+export const MAX_WS_PAYLOAD_BYTES = 64 * 1024 * 1024;

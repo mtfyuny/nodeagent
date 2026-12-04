@@ -35,6 +35,12 @@ export const HELP = `nodeagent —— 跨机 AI 接管框架（控制端 CLI）
   nodeagent pull <远端路径> [--out 本地文件]                      下载（自动分块，支持大文件）
   nodeagent push <本地文件> <远端路径> [--create-dirs]            上传（自动分块）
 
+大文件旁路 (v20, croc，需被控端 transfer.enabled=true):
+  nodeagent send <本地文件> [--transport relay|derp] [--target relay:port]   推送到被控端
+  nodeagent recv <远端路径> [--out 本地目录] [--transport relay|derp]        从被控端拉取
+                            [--croc <本地croc二进制路径>]
+  ⚠ 两端须各装 croc v11.6.8（版本钉死）；relay 自建，勿用公共中继
+
   nodeagent info                      查看系统信息 (system.info)
   nodeagent status                    查看资源状态 (system.status)
   nodeagent ps [--limit 20]           查看进程 (system.process.list)

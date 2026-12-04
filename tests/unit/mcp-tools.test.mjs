@@ -16,7 +16,8 @@ const DEFS = fileURLToPath(new URL('../../apps/mcp/src/tools/defs.ts', import.me
 const src = readFileSync(DEFS, 'utf8');
 
 /** 拆分时记录的基线（顺序敏感）。改工具清单时**必须**同步更新此值。 */
-const BASELINE_SEQ_SHA = '68c7715eece68c6ba077b9c21c83a02e013c19b6aec9e57079b81e34ad9dad4d';
+// v20 新增 na_transfer_send / na_transfer_recv（croc 旁路数据面，追加在末尾保持既有顺序不变）
+const BASELINE_SEQ_SHA = '56aeb25fee4e93304a40c8d4bf1a03c176bded51a5399eec7bed6a68e0522e82';
 
 /**
  * 工具名序列。
@@ -29,9 +30,9 @@ function toolNames() {
   return [...src.matchAll(/^\s*name: '(na_[a-z0-9_]+)',/gm)].map((m) => m[1]);
 }
 
-test('tools/defs.ts：工具数 42 且名称唯一', () => {
+test('tools/defs.ts：工具数 44 且名称唯一', () => {
   const names = toolNames();
-  assert.equal(names.length, 42, '工具数变了 —— 若有意增删，请同步更新 BASELINE_SEQ_SHA');
+  assert.equal(names.length, 44, '工具数变了 —— 若有意增删，请同步更新 BASELINE_SEQ_SHA');
   assert.equal(new Set(names).size, names.length, '存在重复工具名（MCP 客户端会不认）');
   // v2.1.0 新增 na_audit_l2（L2 系统级审计）必须紧随 na_audit —— 语义相邻才便于模型选用
   assert.equal(names[names.indexOf('na_audit') + 1], 'na_audit_l2', 'na_audit_l2 应紧跟 na_audit');
